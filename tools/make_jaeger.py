@@ -576,13 +576,33 @@ def limb_shells(upper,lower,s,leg=False):
             skin.ribbon(mirrored([(1.359,2.716),(1.416,2.744),(1.440,2.710)],s),.026,'ivory',lift=.045)
 
 
-def visor(head):
-    p=Skin(head)
-    track=[(-.177,4.149),(-.142,4.142),(-.083,4.137),(0,4.132),(.083,4.137),(.142,4.142),(.177,4.149)]
-    p.ribbon(track,.049,'glass',lift=.020)
-    p.ribbon(track,.018,'heat',lift=.029)
-    for s in (-1,1):
-        p.ribbon(mirrored([(.048,4.198),(.134,4.207),(.187,4.199)],s),.012,'gunmetal',lift=.014)
+def cockpit_window(head):
+    # Three pitched panes share an opening. Each opening has a projecting metal
+    # surround, a recessed glazing seal and an inset glass face.
+    stations = [(-.185, .386, 4.165, 4.206), (-.071, .459, 4.105, 4.174),
+                (.071, .459, 4.105, 4.174), (.185, .386, 4.165, 4.206)]
+    for left, right in zip(stations, stations[1:]):
+        lx, lz, lb, lt = left
+        rx, rz, rb, rt = right
+        corners = list(map(Vector, [(lx, lb, lz), (rx, rb, rz),
+                                    (rx, rt, rz-.009), (lx, lt, lz-.009)]))
+        def surface(u, v):
+            return corners[0].lerp(corners[1],u).lerp(corners[3].lerp(corners[2],u),v)
+        rim = [surface(u,v) for u,v in [(.036,0),(.964,0),(1,.12),(1,.88),
+                                         (.964,1),(.036,1),(0,.88),(0,.12)]]
+        center = sum(rim, Vector()) / len(rim)
+        rings = []
+        for width, height, depth in [(1, 1, -.032), (1, 1, .011), (.975, .91, .017),
+                                     (.945, .83, .017), (.945, .83, .004), (.925, .77, .002)]:
+            rings.append([(center.x + (p.x-center.x)*width, center.y + (p.y-center.y)*height,
+                           center.z + (p.z-center.z)*width + depth) for p in rim])
+        head.shell(rings, [band(m, 8) for m in ['iron','deep','gunmetal','rubber','glass']],
+                   ['iron','glass'])
+        # A low instrument reflection inside the glass follows its folded plane.
+        bar = []
+        for u, v in [(.09,.16),(.91,.16),(.875,.235),(.115,.235)]:
+            bar.append(tuple(surface(u,v) + Vector((0,0,.009))))
+        head.shell([[(x,y,z-.004) for x,y,z in bar], bar], [band('brass',4)], ['iron','heat'])
 
 
 def surface_tag(skin, x, y, h, text):
@@ -878,19 +898,64 @@ def build_body():
 
 def build_head():
     head=Part('head',(0,3.979,.095))
-    # The head is a low, uninterrupted armored brow riding on a protected gimbal.
-    rings=[]
-    cross=[(-.70,1),(.70,1),(1,.40),(.92,-.54),(.55,-1),(-.55,-1),(-.92,-.54),(-1,.40)]
-    for z,cy,rx,ry in [(-.259,4.180,.125,.052),(-.092,4.205,.203,.080),(.068,4.207,.243,.077),
-                       (.268,4.176,.232,.061),(.390,4.151,.213,.041),(.466,4.129,.172,.028)]:
-        rings.append([(x*rx,cy+y*ry,z) for x,y in cross])
-    head.bevel=.82;head.shell(rings,[[c]*8 for c in ['gunmetal','deep','deep','iron','glass']],['deep','glass']);head.bevel=0
+    # The pressure shell stops behind the glazing. Independent crown leaves
+    # roll into the temple bearings and the lower jaws guard the neck seal.
+    cross = [(-.64,1),(.64,1),(1,.28),(.94,-.55),(.57,-1),(-.57,-1),(-.94,-.55),(-1,.28)]
+    rings = [[(x*rx,cy+y*ry,z) for x,y in cross] for z,cy,rx,ry in [
+        (-.259,4.156,.098,.053),(-.166,4.164,.170,.086),(.004,4.177,.199,.092),
+        (.161,4.170,.202,.084),(.295,4.148,.178,.063),(.385,4.143,.112,.035)]]
+    head.bevel = .37
+    head.shell(rings,[band(m,8) for m in ['gunmetal','deep','deep','iron','soot']],['deep','iron'])
+    head.bevel = 0
+    spindle(head,(0,4.013,.115),(0,4.121,.126),
+            [(0,.106),(.16,.132),(.23,.132),(.30,.109),(.45,.117),(.52,.111),
+             (.66,.124),(.73,.115),(1,.111)],
+            ['iron','gunmetal','rubber','rubber','iron','rubber','iron','rubber'],sides=14)
+    cockpit_window(head)
     for sign in (-1,1):
-        cast(head,sign,[(.095,4.214,.272),(.192,4.235,.150),(.213,4.221,-.077),
-                       (.145,4.268,-.160),(.054,4.265,-.075)],.025,(.121,4.250,.064),'deep','gunmetal')
-        cast(head,sign,[(.059,4.084,.325),(.159,4.115,.342),(.202,4.126,.165),(.160,4.055,.021),
-                        (.075,4.018,.134)],.052,(.126,4.091,.275),'iron','gunmetal')
-    visor(head)
+        crown = []
+        for z, width, top, side in [(-.244,.112,4.228,4.142),(-.151,.184,4.262,4.159),
+                                    (-.020,.213,4.280,4.157),(.128,.218,4.282,4.150),
+                                    (.251,.202,4.255,4.169),(.377,.143,4.220,4.184),
+                                    (.426,.078,4.203,4.176)]:
+            crown.append([(sign*x,y,z) for x,y in [(.006,top-.009),(.028,top),(width*.55,top-.002),
+                          (width*.80,top-.019),(width,side+.019),(width*.98,side),
+                          (width*.75,side-.010),(.006,side+.012)]])
+        head.bevel = .40
+        head.shell(crown,[band(m,8) for m in ['deep','blue','blue','blue','blue2','blue2']],['deep','blue'])
+        head.bevel = 0
+        # The projecting eyebrow curves downward towards the centre of the helmet.
+        brow = []
+        path = [(.003,.492,4.171,4.202),(.070,.483,4.175,4.215),
+                (.155,.433,4.197,4.239),(.197,.366,4.202,4.245),
+                (.221,.269,4.185,4.236),(.220,.171,4.181,4.217)]
+        for j,(x,z,bottom,top) in enumerate(path):
+            prev, nxt = path[max(0,j-1)], path[min(len(path)-1,j+1)]
+            normal = Vector((prev[1]-nxt[1], nxt[0]-prev[0])).normalized()
+            brow.append([(sign*(x+normal.x*q),y,z+normal.y*q) for y,q in [
+                (bottom,-.018),(bottom+.004,0),(top-.010,-.004),(top,-.024),
+                (top-.003,-.056),(bottom+.005,-.065)]])
+        head.bevel = .24
+        head.shell(brow, [list(('iron','deep','blue2','blue','blue','gunmetal')) for _ in brow[1:]],
+                   ['gunmetal','deep'])
+        head.bevel = 0
+        cast(head,sign,[(.038,4.093,.462),(.076,4.105,.471),(.174,4.155,.405),
+                        (.212,4.173,.288),(.217,4.140,.144),(.190,4.100,.106),
+                        (.135,4.040,.274),(.078,4.034,.368)],.035,(.135,4.097,.443),'blue','gunmetal')
+        # A separate narrow cheek rail traps the lateral bearing into its socket.
+        cast(head,sign,[(.106,4.039,.331),(.121,4.043,.376),(.194,4.107,.229),
+                        (.217,4.141,.089),(.215,4.129,-.095),(.192,4.098,-.110),
+                        (.169,4.074,.095)],.022,(.190,4.099,.214),'deep','iron')
+        cartridge(head,(sign*.178,4.170,.052),(sign,0,0),.067,.060,4)
+        conduit(head,(sign*.063,4.033,.143),(sign*.121,4.047,.139),
+                (sign*.158,4.061,-.028),(sign*.163,4.107,-.059),.011,'rubber')
+    # Tapered mandible, removable breathing cassette and its recessed slots.
+    cast(head,1,[(-.081,4.100,.449),(.081,4.100,.449),(.100,4.074,.424),(.058,4.032,.349),
+                 (0,4.024,.329),(-.058,4.032,.349),(-.100,4.074,.424)],.041,
+         (0,4.069,.463),'deep','gunmetal')
+    for y,z,width in [(4.081,.461,.051),(4.071,.462,.043),(4.060,.453,.031)]:
+        plate(head,[(-width,y),(width,y),(width-.006,y+.005),(-width+.006,y+.005)],
+              (z-.008,z,z+.003),['iron','gunmetal','iron'])
     head.vertices=[(x,y-.054,z+.012) for x,y,z in head.vertices]
     head.pivot=(head.pivot[0],head.pivot[1]-.054,head.pivot[2]+.012)
     return head
@@ -1011,18 +1076,85 @@ def cannon(part):
         x,y,z=part.vertices[i];part.vertices[i]=(x+.21*max(0,z)/1.655,y,z)
 
 
+def finger_bearing(part, center, axis, width, radius):
+    a = center-axis*width
+    b = center+axis*width
+    spindle(part,a,b,[(0,radius*.59),(.10,radius),(.23,radius),(.28,radius*.78),
+                      (.71,radius*.78),(.76,radius),(.88,radius),(1,radius*.66)],
+            ['piston','gunmetal','brass','rubber','brass','gunmetal','gunmetal'],
+            sides=10,cap='gunmetal')
+
+
+def finger_link(part, a, b, joint_axis, width, depth, finish, fingertip=False):
+    direction = (b-a).normalized()
+    side = (joint_axis - direction*joint_axis.dot(direction)).normalized()
+    dorsal = direction.cross(side)
+    section = [(-.68,1),(.67,1),(1,.57),(1,-.53),(.61,-1),(-.59,-1),(-1,-.53),(-1,.57)]
+    stations = [(.15,.64,.65),(.26,1,1),(.70,.96,.96),
+                (.94 if fingertip else .84,.64 if fingertip else .83,.79)]
+    rings = [[tuple(a.lerp(b,t) + side*(u*width*w) + dorsal*(v*depth*d))
+              for u,v in section] for t,w,d in stations]
+    armor_sides = [finish,'blue','deep','gunmetal','rubber','gunmetal','deep','blue']
+    part.shell(rings, [band('iron',8),armor_sides,armor_sides],['iron','gunmetal'])
+    # Each gripping surface has an individual rubber pad with a recess at either joint.
+    pad = []
+    for t,w in [(.33,.56),(.38,.72),(.72,.67),(.78,.45)]:
+        p = a.lerp(b,t) - dorsal*depth*.87
+        pad.append([tuple(p+side*(u*width*w)-dorsal*(d*depth*.38))
+                    for u,d in [(-1,0),(1,0),(.82,1),(-.82,1)]])
+    part.shell(pad,[band('rubber',4) for _ in pad[1:]],['iron','rubber'])
+
+
 def fist(part):
-    armor(part,[(1.923,-1.291,.209,.147,.110),(2.013,-1.311,.204,.185,.134),
-                (2.135,-1.316,.177,.153,.127),(2.170,-1.315,.153,.111,.094)],
-          ['iron','gunmetal','deep'])
-    for i in range(4):
-        x=-1.450+i*.081; d=.019*abs(1.4-i)
-        joints=[Vector((x,2.046,.271)),Vector((x,1.924+d,.314)),Vector((x+.005,1.847+d,.242)),Vector((x+.011,1.871+d,.157))]
-        for a,b,r in zip(joints,joints[1:],[.049,.046,.039]):
-            spindle(part,a,b,[(0,r*.68),(.18,r),(.76,r),(.93,r*.72),(1,r*.61)],['iron','gunmetal','blue','piston'],sides=10)
-        rod(part,(x-.033,2.02,.302),(x+.032,2.02,.302),.031,'gunmetal')
-    piston(part,(-1.135,2.088,.180),(-1.118,1.988,.267),.057)
-    piston(part,(-1.118,1.988,.267),(-1.191,1.932,.259),.050)
+    # A rotary wrist projects from the gauntlet into a narrower palm casting.
+    spindle(part,(-1.316,2.075,.169),(-1.316,2.165,.169),
+            [(0,.087),(.12,.112),(.28,.112),(.33,.089),(.48,.094),(.58,.089),
+             (.73,.110),(.92,.110),(1,.096)],
+            ['gunmetal','deep','piston','rubber','iron','piston','gunmetal','deep'],sides=14)
+    armor(part,[(1.966,-1.305,.183,.127,.060),(1.991,-1.309,.186,.158,.085),
+                (2.032,-1.310,.174,.159,.095),(2.081,-1.319,.158,.123,.082),
+                (2.118,-1.316,.160,.093,.069)], ['rubber','deep','gunmetal','iron'])
+    # Finger roots fan out from the extensor yoke. The index remains farther
+    # open than its neighbours, while the little finger folds into the palm.
+    fingers = [
+        [(-1.443,1.991,.234),(-1.456,1.895,.295),(-1.455,1.845,.244),(-1.442,1.864,.181)],
+        [(-1.357,1.982,.251),(-1.369,1.864,.312),(-1.368,1.800,.247),(-1.357,1.826,.164)],
+        [(-1.273,1.978,.255),(-1.276,1.852,.323),(-1.277,1.777,.263),(-1.272,1.791,.168)],
+        [(-1.190,1.992,.245),(-1.178,1.872,.309),(-1.177,1.798,.293),(-1.185,1.769,.221)],
+    ]
+    axis = Vector((1,0,0))
+    for digit, points in enumerate(fingers):
+        joints = list(map(Vector,points))
+        x,y,z = joints[0]
+        width = [.028,.033,.035,.033][digit]
+        root_x = -1.313 + (x+1.313)*.70
+        # Individual shield leaves stand clear of the common wrist yoke.
+        leaf = []
+        section = [(-.82,0),(.82,0),(1,.42),(.91,.70),(.61,.94),(-.54,1),(-.88,.75),(-1,.35)]
+        for t,w,h in [(0,.62,.56),(.11,.87,.94),(.25,.94,1),(.27,.94,.87),
+                      (.30,.95,1),(.78,1,1),(.93,.90,.94),(1,.68,.70)]:
+            cx,cy = root_x+(x-root_x)*t, 2.101+(y+.010-2.101)*t
+            base = .205+(z+.010-.205)*t
+            leaf.append([(cx+u*width*w,cy,base+v*.046*h) for u,v in section])
+        enamel = 'blue2' if digit in (0,2) else 'blue'
+        faces = ['iron','deep','blue',enamel,enamel,'blue','deep','gunmetal']
+        part.shell(leaf,[faces,faces,band('gunmetal',8),faces,faces,faces,faces],['deep','gunmetal'])
+        # Return tendons are exposed on the palm face, with their own couplings.
+        conduit(part,(root_x,2.101,.113),(root_x,2.078,.065),(x,2.014,.055),
+                (x,1.976,.143),.012 if digit else .010,'piston')
+        for i,(a,b) in enumerate(zip(joints,joints[1:])):
+            w = width*(1-.09*i)
+            finger_bearing(part,a,axis,w*1.05,w*(1.12-.07*i))
+            finger_link(part,a,b,axis,w,w*(.91-.06*i),'blue' if i==0 else 'deep',fingertip=i==2)
+    # The thumb bears on an oblique saddle at the inner edge of the palm.
+    thumb_axis = Vector((.59,0,-.81)).normalized()
+    thumb = list(map(Vector,[(-1.177,2.071,.153),(-1.122,1.994,.237),
+                              (-1.107,1.919,.300),(-1.160,1.885,.319)]))
+    for i,(a,b) in enumerate(zip(thumb,thumb[1:])):
+        w = .045-.005*i
+        finger_bearing(part,a,thumb_axis,w*1.10,w*1.04)
+        finger_link(part,a,b,thumb_axis,w,w*.90,'blue2' if i==0 else 'blue',fingertip=i==2)
+
 
 def build_leg(s):
     hx=s*.415; hy=2.276; hz=-.037

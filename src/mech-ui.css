@@ -95,9 +95,20 @@
 .mc-rules p { margin: 8px 0 0 !important; }
 .mc-rules ul { padding-left: 18px; margin: 8px 0 0; }
 .mc-rules li { margin: 4px 0; }
+.mc-hit-caption { color: var(--bone); font-weight: 600; }
+.mc-hit-rules { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1px 14px; margin: 7px 0; }
+.mc-hit-rules > div { display: flex; justify-content: space-between; gap: 4px; border-bottom: 1px solid #2e424b; }
+.mc-hit-rules dd { margin: 0; color: #e4e6de; font-variant-numeric: tabular-nums; white-space: nowrap; }
 
 .mc-hud { display: none; position: absolute; inset: 0; pointer-events: none; }
 .mech-round .mc-hud { display: block; }
+.mc-hit {
+  position: absolute; top: calc(50% + 33px); left: 50%; transform: translateX(-50%);
+  display: flex; gap: 8px; align-items: baseline; padding: 3px 8px;
+  background: rgba(6, 18, 24, .82); color: var(--bone); font-size: 11px;
+  line-height: 1.5; white-space: nowrap; font-variant-numeric: tabular-nums;
+}
+.mc-hit strong { color: var(--signal-hot); }
 .mech-round .h-obj, .mech-round .h-health, .mech-round .h-compass { display: none; }
 .mc-round {
   position: absolute;

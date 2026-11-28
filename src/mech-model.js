@@ -289,12 +289,12 @@ function makeMechKit(T, meshData, root, material) {
   const parts = new Map(), pivots = new Map(meshData.parts.map(p => [p.name, p.pivot]));
   // Palette entries and physical finishes are the ones used by the castings.
   const surfaces = { shade: [3, 1], paint: [4, 2], lit: [16, 3], trim: [6, 4], lamp: [12, 5],
-    steel: [2, 0], metal: [1, 0], black: [0, 0], rubber: [13, 0], brass: [14, 0], amber: [10, 0] };
+    glaze: [15, 0], signal: [15, 5], steel: [2, 0], metal: [1, 0], black: [0, 0], rubber: [13, 0], brass: [14, 0], amber: [10, 0] };
   const colors = meshData.palette.map(value => new T.Color(value));
   function triangle(node, a, b, c, surface) {
     let data = parts.get(node);
     if (!data) {
-      data = { position: [], color: [], finish: [], coat: [], uv: [], cavity: [] };
+      data = { position: [], color: [], finish: [], coat: [], uv: [], cavity: [], smooth: [] };
       parts.set(node, data);
     }
     const [index, coat] = surfaces[surface], pivot = pivots.get(node);
@@ -303,7 +303,7 @@ function makeMechKit(T, meshData, root, material) {
       data.position.push(x - pivot[0], y - pivot[1], z - pivot[2]);
       data.uv.push((x + z * .65 + y * .14) * 2.45, (y - z * .42 + x * .21) * 2.45);
       data.color.push(color.r, color.g, color.b);
-      data.finish.push(finish[0], finish[1], Math.min(1, finish[2] * .25));
+      data.finish.push(finish[0], finish[1], surface==='signal' ? .19 : Math.min(1, finish[2] * .25));
       data.coat.push(coat);
       data.cavity.push(surface === 'black' ? .74 : .95);
     }
@@ -489,6 +489,157 @@ function makeMechKit(T, meshData, root, material) {
       [d*.86,radius*.90,'trim'],[d,radius*.79,'steel'],[d,radius*.65,'black'],
       [d*.76,radius*.57,'shade'],[d*.83,radius*.40,'lamp'],[d*.90,radius*.24,'lamp']],12);
   }
+  // The bonnet and the reveal are separate rings. The central opening stays
+  // open all the way through to the Blender cockpit and its lower cheek cut.
+  function cowl(outerHalf, openingHalf, front, sweep) {
+    const node = 'head', axis = 4.30, width = Math.max(...outerHalf.map(p => p[0]));
+    const full = half => [...half, ...half.slice(1,-1).reverse().map(([x,y])=>[-x,y])];
+    const contour = full(outerHalf), aperture = full(openingHalf);
+    const section = (shape, sx, sy, dy, z, wrap) => shape.map(([x,y]) =>
+      [x*sx, axis+(y-axis)*sy+dy, z-wrap*Math.pow(Math.abs(x)/width,1.35)]);
+    const hoops = [
+      section(contour,.55,.57,.010,-.275,0), section(contour,.84,.88,.008,-.180,0),
+      section(contour,1,.99,0,.052,.040), section(contour,1,.98,0,.272,.083),
+      section(contour,.97,.89,-.004,front-.072,sweep*.88),
+      section(contour,.92,.79,-.009,front,sweep),
+    ];
+    cap(node,hoops[0],[0,axis,-.275],'metal',true);
+    // Average only the shell normals. The gasket, glass and machined edge
+    // retain hard normals and a real depth change at the front of the bonnet.
+    const v=(p)=>new T.Vector3(...p);
+    const normals=hoops.map((ring,i)=>ring.map((point,j)=>{
+      const tangent=v(ring[(j+1)%ring.length]).sub(v(ring[(j+ring.length-1)%ring.length]));
+      const axial=v(hoops[Math.min(i+1,hoops.length-1)][j]).sub(v(hoops[Math.max(i-1,0)][j]));
+      return tangent.cross(axial).normalize().toArray();
+    }));
+    const data=parts.get(node);
+    for(let i=1;i<hoops.length;i++) {
+      const first=hoops[i-1], second=hoops[i];
+      for(let j=0;j<first.length;j++) {
+        const k=(j+1)%first.length, start=data.position.length/3;
+        const surface=(contour[j][1]+contour[k][1])*.5<4.235?'shade':'paint';
+        triangle(node,first[j],first[k],second[k],surface);
+        triangle(node,first[j],second[k],second[j],surface);
+        data.smooth.push([start,[normals[i-1][j],normals[i-1][k],normals[i][k],
+          normals[i-1][j],normals[i][k],normals[i][j]]]);
+      }
+    }
+    // The shell doors follow the same compound curvature as the bonnet.
+    // Spring the central panel clear of the casting, keeping a visible gasket.
+    function tile(side, path, finish, bevel=.020) {
+      const center=path.reduce((sum,p)=>[sum[0]+p[0]/path.length,sum[1]+p[1]/path.length],[0,0]);
+      function point(station, meridian, offset) {
+        const i=Math.min(Math.floor(station),hoops.length-2), j=Math.floor(meridian);
+        const t=station-i, m=meridian-j;
+        const surface=(ary)=>v(ary[i][j]).lerp(v(ary[i][j+1]),m)
+          .lerp(v(ary[i+1][j]).lerp(v(ary[i+1][j+1]),m),t);
+        const pt=surface(hoops).addScaledVector(surface(normals).normalize(),offset);
+        pt.x*=side;
+        return pt.toArray();
+      }
+      const ring=(size,offset)=>path.map(([i,j])=>point(center[0]+(i-center[0])*size,
+        center[1]+(j-center[1])*size,offset));
+      const raw=ring(1,.004), belt=ring(1,.010), panel=ring(.92,bevel);
+      // The parameter plane is (axial,meridional), opposite the shell's
+      // outward winding on the right half of the head.
+      const area=path.reduce((a,p,i)=>{const q=path[(i+1)%path.length];return a+p[0]*q[1]-q[0]*p[1];},0);
+      if(area*side>0){raw.reverse();belt.reverse();panel.reverse();}
+      bridge(node,raw,belt,'black');
+      bridge(node,belt,panel,'metal');
+      cap(node,panel,point(...center,bevel+.009),finish);
+    }
+    for(const side of [-1,1]) {
+      // A scalloped cheek casting rises behind its viewing port, with the
+      // lower toe reaching forward underneath the gimbal carrier.
+      tile(side,[[1.38,1.63],[1.84,1.17],[3.64,1.10],[4.77,1.30],[4.78,1.62],
+        [3.95,2.18],[3.18,2.60],[2.98,2.17],[2.04,2.03]],'shade',.032);
+      tile(side,[[1.13,3.54],[2.06,3.25],[3.39,3.24],[4.52,3.55],[4.74,4.14],
+        [4.23,4.70],[2.62,4.64],[1.42,4.31]],'paint',.021);
+      // Three cut louvres sit in the hatch rather than on the face glass.
+      for(const pos of [1.71,1.96,2.21])
+        tile(side,[[pos,3.61],[pos+.104,3.62],[pos+.182,4.02],[pos+.092,4.00]],'black',.036);
+    }
+    const edge=section(aperture,1.02,1.07,0,front-.019,sweep);
+    const lip=section(aperture,1,1,0,front-.035,sweep);
+    const inner=section(aperture,.96,.93,0,front-.113,sweep);
+    const outer=hoops.at(-1);
+    const mid=outer.map((p,i)=>p.map((a,j)=>a*.47+edge[i][j]*.53+(j===2?.013:0)));
+    const shadow=mid.map(([x,y,z])=>[x,y-.006,z+.016]);
+    for(let i=0;i<edge.length;i++) {
+      const j=(i+1)%edge.length;
+      const underBrow=(aperture[i][1]+aperture[j][1])*.5>4.33;
+      if(underBrow) {
+        triangle(node,outer[i],outer[j],mid[j],'paint');triangle(node,outer[i],mid[j],mid[i],'paint');
+        triangle(node,mid[i],mid[j],shadow[j],'metal');triangle(node,mid[i],shadow[j],shadow[i],'metal');
+        triangle(node,shadow[i],shadow[j],edge[j],'shade');triangle(node,shadow[i],edge[j],edge[i],'shade');
+      } else {
+        triangle(node,outer[i],outer[j],edge[j],'paint');triangle(node,outer[i],edge[j],edge[i],'paint');
+      }
+    }
+    bridge(node,edge,lip,'metal');
+    bridge(node,lip,inner,'black');
+  }
+
+  // A glazed section can wrap around a corner. A dark return separates the
+  // glass from the proud metal frame, and the lens facets share its outline.
+  function pane(vertices, surface='glaze') {
+    const node='head';
+    const ccw=vertices.reduce((a,p,i)=>{const q=vertices[(i+1)%vertices.length];return a+p[0]*q[1]-q[0]*p[1];},0);
+    const outside=ccw<0?vertices.slice().reverse():vertices;
+    const center=outside.reduce((a,p)=>a.map((v,i)=>v+p[i]/outside.length),[0,0,0]);
+    const layer=(ratio,depth)=>outside.map(p=>p.map((v,i)=>center[i]+(v-center[i])*ratio+(i===2?depth:0)));
+    const rim=layer(.91,-.007), glass=layer(.81,-.028);
+    // The gasket can follow a compound-curved opening, but laminated glass
+    // seats on one plane. Newell's normal preserves the overall pane angle.
+    const normal=new T.Vector3();
+    for(let i=0;i<outside.length;i++) {
+      const a=outside[i], b=outside[(i+1)%outside.length];
+      normal.x+=(a[1]-b[1])*(a[2]+b[2]);
+      normal.y+=(a[2]-b[2])*(a[0]+b[0]);
+      normal.z+=(a[0]-b[0])*(a[1]+b[1]);
+    }
+    const glassCenter=[center[0],center[1],center[2]-.028];
+    for(const point of glass) {
+      point[2]=glassCenter[2]-(normal.x*(point[0]-center[0])+normal.y*(point[1]-center[1]))/normal.z;
+    }
+    bridge(node,layer(1,-.027),outside,'metal');
+    bridge(node,outside,rim,'steel');
+    bridge(node,rim,glass,'black');
+    cap(node,glass,glassCenter,surface);
+  }
+
+  function ocular(x,y,z,r,depth) {
+    const node='head';
+    lathe(node,[x,y,z],[x,y,z+1],[[0,r*.78,'black'],[depth*.18,r*.99,'shade'],
+      [depth*.46,r,'paint'],[depth*.57,r*.88,'black'],[depth*.80,r*.91,'metal'],
+      [depth,r*.87,'metal'],[depth,r*.79,'steel'],[depth*.965,r*.77,'black'],
+      [depth*.76,r*.72,'rubber'],[depth*.79,r*.70,'brass'],[depth*.82,r*.685,'steel'],
+      [depth*.82,r*.607,'black'],[depth*.66,r*.586,'glaze'],[depth*.68,r*.48,'glaze'],
+      [depth*.715,r*.37,'signal'],[depth*.742,r*.245,'glaze'],[depth*.752,r*.13,'glaze']],16);
+    const polar=(angle,radius,plane)=>[x+r*radius*Math.cos(angle),y+r*radius*Math.sin(angle),z+depth*plane];
+    // Three recessed spanner slots interrupt the narrow forward retaining
+    // ring. The iris underneath has overlapping leaves and a clear aperture.
+    for(let i=0;i<3;i++) {
+      const a=.33+i*Math.PI*2/3;
+      const slot=[polar(a-.048,.628,.822),polar(a-.048,.680,.822),
+        polar(a+.048,.680,.822),polar(a+.048,.628,.822)];
+      triangle(node,slot[0],slot[1],slot[2],'black');triangle(node,slot[0],slot[2],slot[3],'black');
+    }
+    for(let i=0;i<6;i++) {
+      const a=i*Math.PI/3+.12;
+      const p=polar(a,.562,.719), q=polar(a+.97,.562,.719);
+      const tip=polar(a+.76,.348,.731), heel=polar(a+.47,.351,.731);
+      triangle(node,p,q,tip,'glaze');triangle(node,p,tip,heel,'metal');
+    }
+    triangle(node,polar(1.80,.25,.754),polar(2.36,.205,.761),polar(2.84,.165,.758),'signal');
+  }
+
+  function louver(node,vertices) {
+    const back=vertices.map(([x,y,z])=>[x,y-.009,z]);
+    bridge(node,back,vertices,'metal');
+    triangle(node,vertices[0],vertices[2],vertices[1],'steel');
+    triangle(node,vertices[0],vertices[3],vertices[2],'steel');
+  }
   function finish() {
     for (const [node, data] of parts) {
       const group = root.getObjectByName(node), geo = new T.BufferGeometry();
@@ -500,6 +651,9 @@ function makeMechKit(T, meshData, root, material) {
       geo.setAttribute('mechCavity',new T.Float32BufferAttribute(data.cavity,1));
       geo.setAttribute('mechCoat',new T.Uint8BufferAttribute(data.coat,1));
       geo.computeVertexNormals();
+      for(const [start,normals] of data.smooth) {
+        normals.forEach((normal,i)=>geo.attributes.normal.setXYZ(start+i,...normal));
+      }
       addMechWeathering(T,geo,pivots.get(node),node);
       geo.computeBoundingBox(); geo.computeBoundingSphere();
       const mesh = new T.Mesh(geo,material);
@@ -507,12 +661,12 @@ function makeMechKit(T, meshData, root, material) {
       mesh.castShadow = mesh.receiveShadow = true; group.add(mesh);
     }
   }
-  return { plate, box, rod, gun, optic, fastener, flank, bearing, vent, hose, actuator, collar, mirror, finish };
+  return { plate, box, rod, gun, optic, fastener, flank, bearing, vent, hose, actuator, collar, mirror, cowl, pane, ocular, lathe, louver, finish };
 }
 
 function fitMechVariant(T, meshData, root, variantId, material) {
   const variant = MECH_VARIANTS[variantId];
-  const { plate, box, rod, gun, optic, fastener, flank, bearing, vent, hose, actuator, collar, mirror, finish } = makeMechKit(T, meshData, root, material);
+  const { plate, box, rod, gun, optic, fastener, flank, bearing, vent, hose, actuator, collar, mirror, cowl, pane, ocular, lathe, louver, finish } = makeMechKit(T, meshData, root, material);
   root.traverse(object => { if (object.isMesh) object.material = material; });
   root.getObjectByName('body casting').scale.x = variant.torso;
   for (const node of ['armL', 'armR']) root.getObjectByName(node + ' casting').scale.fromArray(variant.shoulders);
@@ -529,14 +683,121 @@ function fitMechVariant(T, meshData, root, variantId, material) {
   function shoulder(sign, outline, back, front, face, rim, rake, wear) {
     plate(sign < 0 ? 'armL' : 'armR', mirror(outline,sign), back,front,face,rim,rake,0,wear);
   }
-  function faceplate(outline, back, front, face, rim, wear) {
-    plate('head',outline,back,front,face,rim,0,0,wear);
+  // Each cross section runs from chin, past the right temple, to the crown.
+  // Width, crown profile and window opening change independently of paint.
+  const bonnets=[
+    {outer:[[0,4.075],[.17,4.13],[.31,4.25],[.35,4.39],[.21,4.49],[0,4.50]],
+     opening:[[0,4.208],[.14,4.218],[.24,4.284],[.276,4.375],[.155,4.37],[0,4.35]],front:.684,sweep:.217},
+    {outer:[[0,4.080],[.29,4.10],[.405,4.18],[.41,4.40],[.30,4.505],[0,4.51]],
+     opening:[[0,4.232],[.16,4.232],[.284,4.252],[.297,4.351],[.21,4.365],[0,4.365]],front:.700,sweep:.118},
+    {outer:[[0,4.115],[.27,4.12],[.405,4.20],[.40,4.40],[.28,4.475],[0,4.48]],
+     opening:[[0,4.224],[.17,4.224],[.295,4.246],[.31,4.36],[.18,4.375],[0,4.375]],front:.632,sweep:.158},
+    {outer:[[0,4.07],[.15,4.105],[.295,4.235],[.285,4.40],[.14,4.495],[0,4.49]],
+     opening:[[0,4.143],[.12,4.18],[.206,4.25],[.208,4.386],[.107,4.443],[0,4.455]],front:.640,sweep:.14},
+    {outer:[[0,4.115],[.19,4.14],[.295,4.21],[.33,4.36],[.185,4.435],[0,4.455]],
+     opening:[[0,4.20],[.145,4.215],[.245,4.26],[.256,4.352],[.16,4.38],[0,4.382]],front:.620,sweep:.162},
+    {outer:[[0,4.08],[.25,4.105],[.375,4.18],[.395,4.385],[.30,4.488],[0,4.50]],
+     opening:[[0,4.204],[.16,4.205],[.307,4.248],[.319,4.375],[.193,4.394],[0,4.39]],front:.690,sweep:.145},
+    {outer:[[0,4.06],[.24,4.09],[.355,4.18],[.39,4.39],[.22,4.52],[0,4.525]],
+     opening:[[0,4.174],[.12,4.178],[.228,4.235],[.247,4.355],[.155,4.39],[0,4.395]],front:.705,sweep:.172},
+    {outer:[[0,4.06],[.14,4.145],[.315,4.215],[.365,4.362],[.205,4.486],[0,4.61]],
+     opening:[[0,4.192],[.103,4.225],[.235,4.282],[.270,4.383],[.140,4.372],[0,4.319]],front:.705,sweep:.22},
+  ];
+  const hood=bonnets[variantId];
+  cowl(hood.outer,hood.opening,hood.front,hood.sweep);
+  const temple=[.327,.39,.395,.292,.302,.369,.35,.325][variantId];
+  const earY=variantId===2?4.305:4.29;
+  for(const s of [-1,1]){
+    const seat=[s*(temple-.018),earY,.210], hub=[s*(temple+.073),earY,.269];
+    bearing('head',seat,hub,variantId===2?.143:.127);
+    // These cheek castings end short of the lower jaw with an actual seam
+    // down to the shared gimbal instead of covering the whole face.
+    const cheek=[[s*temple,4.30,.155],[s*(temple+.006),4.205,.127],
+      [s*(temple*.63),4.135,.425],[s*(temple*.36),4.15,hood.front-.090]];
+    hose('head',cheek,.031);
   }
-  function visor(points, z = .647) { faceplate(points,z-.025,z,'lamp','black'); }
+  // Three rear-facing exhaust blades bridge a dark pocket below the crest.
+  box('head',0,4.304,-.26,.29,.135,.057,'black','black');
+  for(const h of [4.261,4.303,4.345]) {
+    const blade=[[-.125,h-.012, -.31],[.125,h-.012,-.31],[.113,h+.006,-.278],[-.113,h+.006,-.278]];
+    louver('head',blade);
+  }
+  const mirroredPane=(s,points,finish)=>pane(points.map(([xx,yy,zz])=>[s*xx,yy,zz]),finish);
+  if(variantId===0||variantId===7) {
+    // Divided swept glazing. The center gap exposes the original cockpit.
+    for(const s of [-1,1]) {
+      const pale=variantId===7;
+      mirroredPane(s,pale?[[.045,4.248,.625],[.163,4.288,.566],[.249,4.370,.501],[.111,4.338,.583]]:
+        [[.047,4.238,.613],[.156,4.252,.564],[.253,4.351,.503],[.078,4.329,.601]],'signal');
+      mirroredPane(s,pale?[[.177,4.289,.561],[.262,4.327,.491],[.269,4.371,.480],[.242,4.36,.512]]:
+        [[.177,4.266,.548],[.251,4.298,.494],[.274,4.355,.477],[.256,4.353,.498]],'glaze');
+    }
+  } else if(variantId===1) {
+    for(const s of [-1,1]) {
+      mirroredPane(s,[[.033,4.252,.629],[.157,4.252,.605],[.154,4.349,.605],[.030,4.346,.628]],'signal');
+      mirroredPane(s,[[.166,4.25,.601],[.283,4.269,.555],[.286,4.347,.55],[.163,4.348,.601]],'glaze');
+    }
+  } else if(variantId===2) {
+    // A squat annular cap, a sunken transverse binocular mount and rimmed ports.
+    lathe('head',[0,4.385,.062],[0,5,.062],[[0,.337,'metal'],[.043,.385,'shade'],
+      [.068,.389,'paint'],[.089,.35,'metal'],[.092,.27,'shade'],[.107,.235,'paint']],18);
+    for(const s of [-1,1]) ocular(s*.154,4.31,.502,.122,.152);
+  } else if(variantId===3) {
+    ocular(0,4.31,.505,.187,.219);
+    for(const s of [-1,1]) {
+      const wing=mirror([[.22,4.37],[.365,4.437],[.342,4.307],[.232,4.214]],s);
+      plate('head',wing,.078,.31,'paint','metal',-.52);
+    }
+  } else if(variantId===4) {
+    ocular(-.145,4.30,.487,.155,.252);
+    mirroredPane(1,[[.065,4.277,.564],[.222,4.272,.488],[.251,4.34,.476],[.072,4.356,.559]],'signal');
+  } else if(variantId===5) {
+    pane([[-.126,4.227,.598],[.126,4.227,.598],[.130,4.373,.606],[-.130,4.373,.606]],'signal');
+    for(const s of [-1,1]) mirroredPane(s,[[.143,4.23,.596],[.289,4.264,.508],[.301,4.366,.501],[.146,4.373,.605]],'glaze');
+  } else {
+    for(const s of [-1,1]) {
+      mirroredPane(s,[[.024,4.223,.634],[.093,4.224,.622],[.102,4.367,.625],[.028,4.374,.643]],'signal');
+      mirroredPane(s,[[.108,4.238,.616],[.205,4.271,.561],[.220,4.361,.558],[.116,4.367,.621]],'glaze');
+    }
+  }
+  const hand='handL';
+  if(variantId===1) {
+    // The two stand-offs sit behind the shield. The hand closes around a
+    // transverse handle with its fingers visible from the back and inboard.
+    for(const xx of [-1.57,-1.13]){
+      rod('elbowL',[xx,2.045,.236],[xx,2.024,.09],.035,'metal');
+    }
+    rod('elbowL',[-1.60,2.024,.094],[-1.105,2.024,.094],.036,'rubber');
+    plate(hand,[[-1.51,2.22],[-1.40,2.24],[-1.34,2.16],[-1.49,2.105]],.038,.125,'shade','metal');
+  } else if(variantId===2) {
+    // The impact hoop straddles the front knuckles. Only the two side pickups
+    // touch the glove, leaving daylight between the hoop and each finger.
+    for(const xx of [-1.57,-1.086]) {
+      rod(hand,[xx,2.18,.18],[xx,2.11,.41],.043,'metal');
+      bearing(hand,[xx,2.106,.371],[xx,2.106,.447],.062);
+    }
+    for(const [a,b] of [[-1.583,-1.354],[-1.321,-1.073]]){
+      plate(hand,[[a,2.16],[b,2.148],[b+.016,2.086],[b-.015,2.036],[a+.006,2.061]],.385,.479,'paint','metal',.12);
+    }
+  } else if(variantId!==5) {
+    // Two independent dorsal ribs start at the wrist and stop above the
+    // knuckle row. Their different cross sections leave the flexors exposed.
+    const ribWidth=[.075,0,0,.098,.048,0,.117,.072][variantId];
+    const endY=[2.095,0,0,2.056,2.143,0,2.090,2.070][variantId];
+    for(const [i,xx] of [-1.47,-1.305].entries()) {
+      const wy=endY+.028*i;
+      plate(hand,[[xx-.052,2.272],[xx+.043,2.259],[xx+ribWidth,2.184],
+        [xx+ribWidth*.7,wy],[xx-.026,wy+.013],[xx-.050,2.169]],.062,.137,
+        variantId===7?'lit':i?'shade':'paint','metal',-.20);
+    }
+    if(variantId===3||variantId===6){
+      const size=variantId===6?.060:.041;
+      rod(hand,[-1.515,2.185,.14],[-1.555,2.122,.327],size,'shade');
+      rod(hand,[-1.555,2.122,.327],[-1.412,2.105,.36],size*.82,'metal');
+    }
+  }
   if (variantId === 0) {
     // Breakwater assault. Peaked brow, split shoulder fins, extended lance with a front sight.
-    faceplate([[-.30,4.36],[-.17,4.49],[.14,4.49],[.31,4.35],[.13,4.24],[-.13,4.24]],.31,.603,'paint','shade',[[2,.22,.85],[4,.05,.27]]);
-    visor([[-.24,4.35],[.24,4.35],[.16,4.31],[-.16,4.31]],.615);
     for(const s of [-1,1]) {
       shoulder(s,[[1.03,4.23],[1.55,4.53],[1.83,4.54],[1.61,4.10],[1.26,3.98]],-.31,.19,'paint','metal',-.32,[[s<0?2:1,.17,.42]]);
       const node=s<0?'armL':'armR';
@@ -544,8 +805,6 @@ function fitMechVariant(T, meshData, root, variantId, material) {
       shoulder(s,[[1.27,4.22],[1.60,4.40],[1.66,4.40],[1.46,4.18],[1.32,4.13]],.211,.256,'lit','metal',-.32);
       rod(node,[s*1.13,4.18,.25],[s*1.28,4.08,.307],.041,'steel');
       fastener(node,s*1.30,4.15,.282,.043);
-      faceplate(mirror([[.035,4.31],[.22,4.32],[.27,4.29],[.15,4.21],[.06,4.22]],s),.59,.637,'shade','metal');
-      fastener('head',s*.167,4.266,.637,.032);
       box(elbow,x+s*.125,y+.04,z+.12,.083,.15,.39,'shade','metal');
       hose(elbow,[[x+s*.16,y+.07,z+.21],[x+s*.18,y+.10,z+.32],[x+s*.145,y+.09,z+.43],[x+s*.10,y+.05,z+.46]],.022);
     }
@@ -554,9 +813,6 @@ function fitMechVariant(T, meshData, root, variantId, material) {
     box(elbow,x,y+.14,z+.30,.065,.09,.43,'trim','metal');
   } else if (variantId === 1) {
     // A broad blast visor and layered tower shield extending below the knuckles.
-    faceplate([[-.38,4.14],[-.39,4.40],[-.27,4.51],[.27,4.51],[.39,4.40],[.38,4.14],[0,4.045]],.20,.62,'paint','metal',[[3,.05,.45],[5,.48,.92]]);
-    box('head',0,4.32,.633,.54,.092,.055,'black','metal');
-    visor([[-.20,4.34],[.20,4.34],[.18,4.30],[-.18,4.30]],.671);
     shoulder(-1,[[.92,4.13],[1.10,4.48],[1.78,4.53],[2.05,4.24],[1.93,3.69],[1.30,3.56]],-.36,.52,'paint','shade',0,[[2,.53,.85],[3,.02,.23]]);
     plate('elbowL',[[-2.25,3.01],[-2.02,3.32],[-1.40,3.39],[-1.12,3.17],[-1.18,2.38],[-1.53,1.66],[-1.92,1.87],[-2.16,2.36]],.23,.67,'paint','metal',.12,0,[[0,.40,.64],[5,.74,.98],[6,.02,.36]]);
     plate('elbowL',[[-2.09,2.94],[-1.96,3.19],[-1.79,3.22],[-1.70,2.13],[-1.56,1.90],[-1.73,1.98],[-1.96,2.47]],.658,.74,'trim','metal',.12);
@@ -576,16 +832,9 @@ function fitMechVariant(T, meshData, root, variantId, material) {
     shoulder(-1,[[1.16,4.18],[1.26,4.37],[1.66,4.39],[1.82,4.23],[1.74,4.15],[1.38,4.09]],.558,.606,'paint','metal');
     vent('armL',-1.54,3.99,.569,.37,.15,2);
     fastener('armL',-1.31,4.25,.607,.045); fastener('armL',-1.73,4.25,.607,.045);
-    for(const s of [-1,1]){
-      flank('head',s,.375,4.32,.42,.29,.21,'shade');
-      faceplate(mirror([[.035,4.22],[.30,4.26],[.32,4.19],[.13,4.105],[.045,4.13]],s),.606,.650,'shade','metal');
-      fastener('head',s*.275,4.38,.620,.037);
-    }
   } else if (variantId === 2) {
     // Flat casemate, heavy shoulder bins and a side-by-side gun cradle.
-    box('head',0,4.33,.31,.89,.34,.64,'shade','metal');
     for(const s of [-1,1]) {
-      optic('head',s*.235,4.36,.62,.094);
       const node=s<0?'armL':'armR';
       box(node,s*1.50,4.10,-.18,.88,.79,.96,'paint','metal');
       box(node,s*1.50,4.12,.315,.76,.62,.089,'shade','black');
@@ -606,19 +855,14 @@ function fitMechVariant(T, meshData, root, variantId, material) {
     box('elbowL',-1.69,2.67,.08,.54,.79,.71,'shade','metal');
     vent('elbowL',-1.69,2.67,.444,.37,.44,4);
     flank('elbowL',-1,1.95,2.67,.03,.53,.53);
-    for(const s of [-1,1]) {fastener('head',s*.35,4.25,.635,.037);fastener('head',s*.35,4.41,.635,.037);}
   } else if (variantId === 3) {
     // Split red mask, swept shoulders and a long asymmetric forearm cutter.
-    faceplate([[-.34,4.47],[-.12,4.42],[0,4.37],[.12,4.42],[.34,4.47],[.23,4.20],[0,4.06],[-.23,4.20]],.26,.62,'shade','metal');
     for(const s of [-1,1]) {
-      visor(mirror([[.045,4.31],[.29,4.40],[.24,4.33],[.09,4.27]],s),.638);
       shoulder(s,[[.91,4.06],[1.08,4.23],[1.90,4.51],[1.62,4.10],[1.35,3.89]],-.31,.34,'paint','metal',-.25,[[s<0?2:1,.04,.32]]);
       shoulder(s,[[1.03,4.095],[1.20,4.23],[1.76,4.43],[1.57,4.20],[1.30,4.015]],.324,.380,'shade','black',-.25);
       shoulder(s,[[1.14,4.15],[1.30,4.23],[1.66,4.36],[1.50,4.22],[1.25,4.09]],.367,.409,'paint','metal',-.25);
       const node=s<0?'armL':'armR';
       fastener(node,s*1.25,4.14,.424,.044);fastener(node,s*1.46,4.24,.405,.037);
-      faceplate(mirror([[.05,4.23],[.25,4.28],[.21,4.20],[.085,4.14]],s),.611,.649,'paint','metal');
-      fastener('head',s*.145,4.214,.65,.033);
     }
     plate('elbowL',[[-1.42,2.83],[-1.62,3.00],[-1.82,2.78],[-2.21,1.68],[-2.30,1.29],[-1.88,1.69],[-1.51,2.32]],.14,.42,'steel','metal',-.35);
     plate('elbowL',[[-1.51,2.81],[-1.66,2.85],[-1.81,2.49],[-2.13,1.67],[-1.76,2.16]],.39,.455,'paint','shade',-.35);
@@ -631,13 +875,6 @@ function fitMechVariant(T, meshData, root, variantId, material) {
     plate('elbowL',[[-1.81,2.48],[-1.88,2.42],[-2.16,1.69],[-2.03,1.88]],.40,.480,'shade','metal',-.35);
   } else if (variantId === 4) {
     // Offset rangefinder, single whip, reduced shoulder castings and side aerial.
-    box('head',-.03,4.33,.37,.70,.31,.48,'shade','metal');
-    optic('head',-.15,4.33,.61,.173); optic('head',.14,4.36,.61,.068);
-    box('head',-.12,4.49,.53,.42,.072,.44,'paint','metal');
-    flank('head',-1,.37,4.31,.39,.33,.23,'shade');
-    bearing('head',[-.396,4.31,.39],[-.440,4.31,.39],.071);
-    hose('head',[[-.29,4.23,.57],[-.36,4.205,.54],[-.395,4.205,.38],[-.38,4.26,.21],[-.31,4.30,.16]],.035);
-    for(const xx of [.082,.19]) fastener('head',xx,4.26,.615,.033);
     rod('head',[.21,4.39,.02],[.39,4.72,-.09],.029,'metal');
     actuator('head',[.20,4.385,.024],[.31,4.58,-.039],.057);
     rod('head',[.375,4.69,-.08],[.43,4.80,-.10],.015,'trim');
@@ -656,15 +893,6 @@ function fitMechVariant(T, meshData, root, variantId, material) {
     hose(elbow,[[x-.06,y+.22,z-.32],[x-.13,y+.22,z-.30],[x-.17,y+.175,z-.19],[x-.15,y+.06,z-.15]],.023);
   } else if (variantId === 5) {
     // Caged cab, winch drum and two excavator jaws with a clear opening.
-    box('head',0,4.32,.36,.78,.42,.49,'paint','shade');
-    box('head',0,4.33,.62,.61,.20,.068,'black','metal');
-    for(const i of [-1,0,1]) box('head',i*.187,4.34,.66,.126,.099,.034,'lamp','metal');
-    box('head',0,4.48,.57,.67,.07,.29,'shade','metal');
-    for(const s of [-1,1]){
-      flank('head',s,.382,4.31,.37,.36,.25,'shade');
-      rod('head',[s*.27,4.21,.648],[s*.30,4.42,.651],.026,'steel',6);
-      fastener('head',s*.29,4.47,.665,.035);
-    }
     box('armR',1.45,4.03,-.08,.72,.54,.82,'paint','shade');
     vent('armR',1.46,4.04,.343,.53,.31,3);
     flank('armR',1,1.80,4.03,-.07,.59,.35,'shade');
@@ -672,7 +900,11 @@ function fitMechVariant(T, meshData, root, variantId, material) {
     for(const xx of [-1.76,-1.18]) rod('armL',[xx-.045,4.02,-.10],[xx+.045,4.02,-.10],.365,'trim',12);
     bearing('armL',[-1.80,4.02,-.10],[-1.885,4.02,-.10],.242);
     for(const xx of [-1.65,-1.53,-1.41,-1.29]) rod('armL',[xx-.025,4.02,-.10],[xx+.025,4.02,-.10],.325,'rubber',12);
-    box('handL',-1.50,2.12,.33,.74,.36,.52,'paint','metal');
+    for(const s of [-1,1]) {
+      const fork=-1.52+s*.269;
+      plate('handL',[[fork-.043,2.23],[fork+.053,2.216],[fork+.06,2.02],[fork-.051,2.008]],.13,.53,'shade','metal');
+      rod('handL',[fork,2.19,.22],[-1.39+s*.136,2.254,.13],.063,'metal');
+    }
     plate('handL',[[-1.67,2.19],[-1.92,2.19],[-2.12,1.79],[-2.00,1.41],[-1.77,1.32],[-1.86,1.66],[-1.68,1.88]],.25,.61,'paint','metal');
     plate('handL',[[-1.33,2.18],[-1.12,2.11],[-1.00,1.75],[-1.12,1.49],[-1.36,1.33],[-1.24,1.69],[-1.36,1.90]],.25,.61,'paint','metal');
     // The clevis pins carry each jaw, leaving the polished sliding links independent.
@@ -691,13 +923,6 @@ function fitMechVariant(T, meshData, root, variantId, material) {
     fastener('handL',-1.51,2.145,.644,.043);
   } else if (variantId === 6) {
     // Armored furnace mask, orange shoulder bumpers and a five-bore rotary cage.
-    faceplate([[-.34,4.37],[-.19,4.53],[.19,4.53],[.34,4.37],[.27,4.13],[.13,4.055],[-.13,4.055],[-.27,4.13]],.19,.64,'shade','metal',[[4,.27,.68]]);
-    for(const xx of [-.16,0,.16]) box('head',xx,4.295,.655,.065,.193,.05,'lamp','black');
-    faceplate([[-.24,4.41],[-.13,4.49],[.15,4.49],[.24,4.41],[.18,4.389],[-.18,4.389]],.63,.697,'paint','metal');
-    for(const s of [-1,1]){
-      faceplate(mirror([[.095,4.15],[.28,4.23],[.25,4.14],[.13,4.095]],s),.631,.689,'metal','black');
-      fastener('head',s*.25,4.365,.645,.041);
-    }
     for(const s of [-1,1]) {
       shoulder(s,[[.99,4.13],[1.18,4.43],[1.66,4.44],[1.94,4.15],[1.84,3.89],[1.40,3.79]],-.32,.45,'shade','metal');
       shoulder(s,[[1.44,4.41],[1.61,4.41],[1.86,4.17],[1.82,4.05],[1.73,4.10]],.442,.492,'trim','metal',0,[[s<0?1:2,.12,.58]]);
@@ -720,9 +945,7 @@ function fitMechVariant(T, meshData, root, variantId, material) {
     }
   } else {
     // Faceted wedge helmet and paired dorsal vanes sweep up behind the shoulders.
-    faceplate([[-.37,4.36],[0,4.63],[.37,4.36],[.16,4.18],[0,4.09],[-.16,4.18]],.23,.66,'paint','shade',[[2,.11,.44],[3,.77,.94]]);
     for(const s of [-1,1]){
-      visor(mirror([[.025,4.28],[.29,4.37],[.21,4.29],[.055,4.24]],s),.684);
       plate('body',mirror([[.42,3.81],[.52,4.18],[1.02,4.70],[.89,4.18],[.73,3.86]],s),-.48,-.17,'trim','metal',-.64);
       plate('body',mirror([[.54,4.05],[.62,4.24],[.97,4.61],[.80,4.23],[.65,4.035]],s),-.202,-.133,'shade','metal',-.64);
       plate('body',mirror([[.49,3.93],[.55,4.14],[.75,4.22],[.72,4.025],[.62,3.91]],s),-.122,.015,'paint','metal');
@@ -733,8 +956,6 @@ function fitMechVariant(T, meshData, root, variantId, material) {
       shoulder(s,[[1.09,4.15],[1.195,4.25],[1.61,4.17],[1.46,4.085],[1.32,4.045]],.375,.412,'lit','metal');
       const node=s<0?'armL':'armR';
       fastener(node,s*1.22,4.17,.414,.042);fastener(node,s*1.48,4.16,.414,.035);
-      faceplate(mirror([[.07,4.24],[.25,4.29],[.18,4.22],[.06,4.15]],s),.648,.689,'shade','metal');
-      fastener('head',s*.15,4.225,.691,.029);
     }
     activeBarrel(0,0,-.16,.52,.133,'shade');
     for(const s of [-1,1]){

@@ -3,9 +3,20 @@
 function createMechCombat(game, menus, startPlaying, changeState) {
   const T = game.THREE;
   const meshData = __JAEGER_MESH__;
+  const hitZones = Object.freeze({
+    head:    { label: '头部', multiplier: 3, armored: true },
+    body:    { label: '胸甲', multiplier: 1, armored: true },
+    waist:   { label: '腰腹', multiplier: 1.25, armored: true },
+    plating: { label: '外装甲', multiplier: .4, armored: true },
+    arm:     { label: '手臂', multiplier: .65, armored: true },
+    hand:    { label: '手掌', multiplier: .55, armored: false },
+    leg:     { label: '腿部', multiplier: .8, armored: false },
+    foot:    { label: '脚靴', multiplier: .5, armored: false },
+  });
+  for (const zone of Object.values(hitZones)) Object.freeze(zone);
   const rules = Object.freeze({
     enemies: 8, duration: 180, playerHP: 100, playerArmor: 100, enemyHP: 150, enemyArmor: 50,
-    damage: 34, headMultiplier: 3, limbMultiplier: 0.75, armorFraction: 0.5,
+    damage: 34, hitZones, armorFraction: 0.5,
     magazine: 30, reserve: 240, killAmmo: 15, rpm: 600, reload: 2.3, enemyDamage: 12, windup: 0.26,
     mechScale: 0.50,
   });
@@ -23,6 +34,7 @@ function createMechCombat(game, menus, startPlaying, changeState) {
   const originalWeapon = { damage: game.weapon.damage, rpm: game.weapon.rpm, name: game.weapon.name };
   const makeVector = (x = 0, y = 0, z = 0) => new T.Vector3(x, y, z);
   const number = value => String(Math.max(0, Math.ceil(value)));
+  const points = value => String(Math.round(value * 100) / 100);
   const clock = seconds => {
     const s = Math.max(0, Math.ceil(seconds));
     return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
@@ -44,7 +56,10 @@ function createMechCombat(game, menus, startPlaying, changeState) {
   title.querySelector('.m-actions').insertAdjacentHTML('afterend', `
     <details class="mc-rules"><summary>战斗规则</summary>
       <p>回合内击毁全部 ${rules.enemies} 架机甲即获胜。生命归零或超时即失败，生命不会自动恢复。</p>
-      <p>每架机甲 ${rules.enemyHP} 生命、${rules.enemyArmor} 护甲。步枪基础伤害 ${rules.damage}，头部 ×${rules.headMultiplier}，四肢 ×${rules.limbMultiplier}。护甲可抵消一半伤害，腿部命中直接扣生命。</p>
+      <p>每架机甲 ${rules.enemyHP} 生命、${rules.enemyArmor} 护甲。步枪基础伤害 ${rules.damage}。护甲吸收命中伤害的 ${rules.armorFraction * 100}%，直至耗尽。命中${Object.values(hitZones).filter(z => !z.armored).map(z => z.label).join('、')}直接扣生命。</p>
+      <p class="mc-hit-caption">命中倍率与单发伤害（护甲吸收前）</p>
+      <dl class="mc-hit-rules" aria-label="各部位倍率与单发伤害，护甲吸收前">${Object.values(hitZones).map(zone =>
+        `<div><dt>${zone.label}</dt><dd>×${zone.multiplier} · ${points(rules.damage * zone.multiplier)}</dd></div>`).join('')}</dl>
       <p>弹匣 ${rules.magazine} 发，备用 ${rules.reserve} 发；每击毁一台机甲，补给 ${rules.killAmmo} 发备用弹。射速 ${rules.rpm} 发/分，换弹 ${rules.reload} 秒。移动时散布增大，停步或蹲下提高精度。</p>
       <p>炮口亮起后机甲将连射，每发命中造成 ${rules.enemyDamage} 点基础伤害。墙壁和集装箱可挡住炮火。</p>
     </details>`);
@@ -67,18 +82,20 @@ function createMechCombat(game, menus, startPlaying, changeState) {
   hud.innerHTML = `<div class="mc-round">
     <div class="mc-clock"><span class="mc-label">回合剩余</span><strong data-mc="time"></strong></div>
     <div class="mc-remaining"><span class="mc-label">敌机存活</span><strong data-mc="remaining"></strong></div></div>
-    <div class="mc-enemies"></div><div class="mc-vitals">${['health','armor'].map((key, index) =>
+    <div class="mc-enemies"></div><div class="mc-hit" hidden><strong data-mc="hit-zone"></strong><span data-mc="hit-loss"></span></div>
+    <div class="mc-vitals">${['health','armor'].map((key, index) =>
       `<div class="mc-vital ${index ? 'mc-armor' : 'mc-hp'}"><span class="mc-label">${index ? '护甲' : '生命'}</span>
       <strong data-mc="${key}"></strong><span class="mc-track"><i></i></span></div>`).join('')}</div>`;
   game.hud.root.append(hud);
   const labels = hud.querySelector('.mc-enemies');
+  const hitNotice = hud.querySelector('.mc-hit');
   const fields = Object.fromEntries([...hud.querySelectorAll('[data-mc]'), ...menu.querySelectorAll('[data-mc]')]
     .map(el => [el.dataset.mc, el]));
   const hpFill = hud.querySelector('.mc-hp .mc-track i');
   const armorFill = hud.querySelector('.mc-armor .mc-track i');
   const state = { active: false, phase: 'title', timeLeft: rules.duration, kills: 0, armor: rules.playerArmor, reason: null };
   const enemies = [];
-  let elapsed = 0;
+  let elapsed = 0, hitNoticeUntil = 0;
   let prepared = false;
   let titleTime = 0;
   let titleFade = 0;
@@ -554,6 +571,7 @@ function createMechCombat(game, menus, startPlaying, changeState) {
     state.armor = rules.playerArmor;
     state.timeLeft = rules.duration;
     elapsed = 0;
+    hitNotice.hidden = true;
     radioTime = -Infinity;
     hudTimer = 0;
     nextFocusCheck = 0;
@@ -605,11 +623,16 @@ function createMechCombat(game, menus, startPlaying, changeState) {
 
   function takeHit(unit, amount, part) {
     if (!unit.alive || state.phase !== 'playing') return false;
-    const limb = part === 'arm' || part === 'leg';
-    const raw = amount * (part === 'head' ? rules.headMultiplier : limb ? rules.limbMultiplier : 1);
-    const saved = reduceDamage(raw, unit.armor, part === 'leg');
+    const zone = Object.hasOwn(hitZones, part) ? hitZones[part] : hitZones.body;
+    const raw = amount * zone.multiplier;
+    const saved = reduceDamage(raw, unit.armor, !zone.armored);
+    const lost = Math.min(unit.hp, raw - saved);
     unit.armor -= saved;
-    unit.hp = Math.max(0, unit.hp - raw + saved);
+    unit.hp -= lost;
+    fields['hit-zone'].textContent = zone.label;
+    fields['hit-loss'].textContent = '生命 −' + points(lost) + ' · 护甲 −' + points(saved);
+    hitNoticeUntil = elapsed + .85;
+    hitNotice.hidden = false;
     if (elapsed - unit.hitTime > 0.9) {
       unit.flank *= -1;
       unit.repath = 0;
@@ -642,6 +665,29 @@ function createMechCombat(game, menus, startPlaying, changeState) {
     return true;
   }
 
+  const jointHitPoint = makeVector();
+  function hitZone(hit, unit) {
+    // Both imported castings and kit meshes are direct children of their
+    // owning joint. Invert the mesh transform to undo pose AND variant scaling.
+    const mesh = hit.object, joint = mesh.parent.name;
+    if (joint === 'body' || joint === 'armL' || joint === 'armR' || joint === 'elbowR') {
+      mesh.worldToLocal(jointHitPoint.copy(hit.point)).add(bind[joint]);
+      if (joint === 'body') return jointHitPoint.y < 3.30 ? 'waist' : 'body';
+      if (joint === 'elbowR') return mesh.name.endsWith('field kit') || jointHitPoint.z > .30 ? 'plating' : 'arm';
+      return jointHitPoint.y >= 3.76 && Math.abs(jointHitPoint.x) >= 1.03 ? 'plating' : 'arm';
+    }
+    if (joint === 'head') return 'head';
+    if (joint === 'handL') return 'hand';
+    if (joint === 'footL' || joint === 'footR') return 'foot';
+    if (joint === 'elbowL') {
+      // These two kits consist of a tower shield or an external forearm cutter.
+      if (mesh.name.endsWith('field kit') && (unit.variantId === 1 || unit.variantId === 3)) return 'plating';
+      return 'arm';
+    }
+    if (joint === 'legL' || joint === 'legR' || joint === 'kneeL' || joint === 'kneeR') return 'leg';
+    return 'body';
+  }
+
   function raycast(origin, dir, maxDistance) {
     if (state.phase !== 'playing') return null;
     ray.set(origin, dir);
@@ -653,8 +699,7 @@ function createMechCombat(game, menus, startPlaying, changeState) {
       if (hit && (!closest || hit.distance < closest.distance)) { closest = hit; target = unit; }
     }
     if (!closest) return null;
-    const bone = closest.object.userData.mechPart;
-    const part = bone.startsWith('arm') ? 'arm' : bone.startsWith('leg') ? 'leg' : bone;
+    const part = hitZone(closest, target);
     return { point: closest.point, normal: closest.face.normal.clone().transformDirection(closest.object.matrixWorld),
       dist: closest.distance, enemy: target, part };
   }
@@ -1064,6 +1109,7 @@ function createMechCombat(game, menus, startPlaying, changeState) {
     if (state.phase !== 'playing') return false;
     if (state.kills === rules.enemies) { finish('win'); return false; }
     elapsed += dt;
+    if (!hitNotice.hidden && elapsed >= hitNoticeUntil) hitNotice.hidden = true;
     state.timeLeft = Math.max(0, rules.duration - elapsed);
     if (state.timeLeft <= 0) { finish('timeout'); return false; }
     for (const unit of enemies) {
