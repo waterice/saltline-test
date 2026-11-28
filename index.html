@@ -6437,12 +6437,23 @@ vObjP = position; vONrm = normal; vWNrm = normalize(mat3(modelMatrix) * normal);
     </div>
 
     <div class="loc-card" aria-hidden="true"><i></i><b>几猫港区 · 四号泊位 · 05:42</b><span>几猫突击小队 · 单兵行动，无人支援</span></div>
-  `,t.appendChild(s);let o=U=>s.querySelector(U),r=U=>[...s.querySelectorAll(U)],a=o(".panel"),l=o(".loc-card"),c=U=>s.querySelector(`[data-f="${U}"]`),u=o("#s-sens"),h=o("#s-vol"),f=o("#s-fov"),p="none",d=null;function v(U){if((!U||U==="sens")&&(i.input.sensitivity=n.sens),(!U||U==="invertY")&&(i.input.invertY=n.invertY),!U||U==="volume")try{i.audio&&i.audio.setVolume&&i.audio.setVolume(n.volume)}catch(T){console.error(T)}if((!U||U==="fov")&&i.player&&i.player.setFov&&i.player.setFov(n.fov),U==="quality"||!U&&n.quality!=="auto"&&!i.params.shot&&!i.params.q&&n.quality!==(i.quality&&i.quality.name)){let T=Pr[n.quality];if(T)try{i.render&&i.render.setQuality?i.render.setQuality({...T}):i.quality={...T}}catch(D){console.error("[game] setQuality failed",D)}}}function g(){let U=n.quality==="auto"?i.quality&&i.quality.name:n.quality;for(let D of r(".seg button"))D.setAttribute("aria-pressed",String(D.dataset.q===U));u.value=n.sens,h.value=Math.round(n.volume*100),f.value=n.fov,o('[data-o="sens"]').textContent=n.sens.toFixed(2)+"\xD7",o('[data-o="vol"]').textContent=Math.round(n.volume*100)+"%",o('[data-o="fov"]').textContent=Math.round(n.fov)+"\xB0";let T=o('[data-act="invert"]');T.setAttribute("aria-pressed",String(n.invertY)),T.querySelector("span").textContent=n.invertY?"开启":"关闭",c("qnote").textContent=n.quality==="auto"?`已根据设备自动选择画质（${({low:"低",medium:"中",high:"高",ultra:"极高"})[U]||"默认"}），运行不流畅时可降低画质。`:"画质设置立即生效；阴影和反射需要片刻重新生成。"}u.addEventListener("input",()=>{n.sens=+u.value,v("sens"),g(),Wf(n)}),h.addEventListener("input",()=>{n.volume=+h.value/100,v("volume"),g(),Wf(n)}),f.addEventListener("input",()=>{n.fov=+f.value,v("fov"),g(),Wf(n)});let x=o('[data-row="fs"]'),y=o("#fs-t"),b=()=>document.fullscreenElement||document.webkitFullscreenElement||null,m=document.getElementById("app")||document.documentElement;m&&(m.requestFullscreen||m.webkitRequestFullscreen)&&document.fullscreenEnabled!==!1&&document.webkitFullscreenEnabled!==!1||(x.hidden=!0);function _(){y.textContent="当前环境不支持全屏"}function M(){try{if(b()){(document.exitFullscreen||document.webkitExitFullscreen).call(document);return}let U=(m.requestFullscreen||m.webkitRequestFullscreen).call(m);U&&U.catch&&U.catch(_)}catch{_()}}let E=()=>{y.textContent=b()?"退出全屏":"进入全屏"};document.addEventListener("fullscreenchange",E),document.addEventListener("webkitfullscreenchange",E);function w(U){d=document.activeElement,a.hidden=!1,s.classList.add("panel-open"),z(U||"settings");try{a.focus({preventScroll:!0})}catch{}}function S(){return a.hidden?!1:(a.hidden=!0,s.classList.remove("panel-open"),d&&d.focus&&s.contains(d)?d.focus():H(),!0)}function z(U){for(let T of r(".tab"))T.setAttribute("aria-selected",String(T.dataset.tab===U));for(let T of r(".panel-b"))T.hidden=T.dataset.pane!==U}function H(){let U=s.querySelector(`.m-screen[data-s="${p}"] .btn.primary`);if(U)try{U.focus({preventScroll:!0})}catch{}}s.addEventListener("click",U=>{let T=U.target.closest("button");if(!T||!s.contains(T))return;if(i.events.emit("ui:click",{}),T.dataset.q){n.quality=T.dataset.q,v("quality"),g(),Wf(n);return}if(T.dataset.tab){z(T.dataset.tab);return}let D=T.dataset.act;D==="about"?w("about"):D==="settings"?w("settings"):D==="controls"?w("controls"):D==="close-panel"?S():D==="invert"?(n.invertY=!n.invertY,v("invertY"),g(),Wf(n)):D==="fullscreen"?M():D&&e[D]&&e[D](U)}),s.addEventListener("mouseover",U=>{let T=U.target.closest("button");T&&U.relatedTarget&&!T.contains(U.relatedTarget)&&i.events.emit("ui:hover",{})}),s.addEventListener("keydown",U=>{if(U.code==="Escape"&&!a.hidden&&(S(),U.stopPropagation(),U.preventDefault()),U.code==="Tab"&&!a.hidden){let T=[...a.querySelectorAll("button, input")].filter(G=>G.offsetParent!==null);if(!T.length)return;let D=T[0],C=T[T.length-1];U.shiftKey&&document.activeElement===D?(C.focus(),U.preventDefault()):!U.shiftKey&&document.activeElement===C&&(D.focus(),U.preventDefault())}});let O=U=>(U=Math.max(0,Math.floor(U)),String(Math.floor(U/60)).padStart(2,"0")+":"+String(U%60).padStart(2,"0")),q={root:s,settings:n,fmtTime:O,get screen(){return p},get panelOpen(){return!a.hidden},closePanel:S,show(U){U!==p&&(p=U,s.dataset.screen=U,S(),s.classList.toggle("open",U!=="none"),U!=="none"?(g(),setTimeout(H,30)):document.activeElement&&s.contains(document.activeElement)&&document.activeElement.blur())},locationCard(U){l.classList.toggle("on",!!U)},setLookMode(U){c("lookmode").textContent=U||""},setDead({time:U,relays:T,total:D}){c("dead-time").textContent=O(U),c("dead-relays").textContent=`${T}/${D}`},setDebrief({time:U,accuracy:T,kills:D,retries:C,rating:G}){c("time").textContent=O(U),c("acc").textContent=T==null?"\u2014":Math.round(T*100)+"%",c("kills").textContent=String(D),c("retries").textContent=String(C),c("rating").textContent=G},applySettings:v};return g(),q}var Yi={introSeconds:3.5,retryIntroSeconds:1.3,interactRange:2.2,interactFacing:.45,cutSeconds:2.4,patrol:{gull:2,hound:1},waves:[{gull:3,hound:1},{gull:3,hound:2},{gull:4,hound:3}],maxAlive:9,spawnStagger:.85,spawnFar:18,pursuitEvery:7,pursuitMinAlive:4,pursuitExtra:5,titleSpeed:1.15,titleFov:50},jC=["北方","东北方","东方","东南方","南方","西南方","西方","西北方"],_l={intro:"几猫队员，这里是指挥中心。港区主控已封锁泊位。切断堆场、仓库、码头的三处中继。",contact:"你已被发现！空中有机械飞鸥，地面有机械猎犬。消灭它们。",cut:["第一处中继已断开。敌方已察觉，机械守卫正在赶来。","第二处中继已断开。敌方正全力围攻，小心应对。"],all:"三处中继全部断开！撤离艇在码头南端的舷梯旁，快撤！",low:"伤势严重！找掩体躲避，稍作恢复。",done:"几猫队员已登船，港区封锁解除。干得漂亮！"};// One indexed draw per moving rig node. The same geometry, PBR material and
-// repeating maintenance-wear textures are shared by every unit and its preview.
+  `,t.appendChild(s);let o=U=>s.querySelector(U),r=U=>[...s.querySelectorAll(U)],a=o(".panel"),l=o(".loc-card"),c=U=>s.querySelector(`[data-f="${U}"]`),u=o("#s-sens"),h=o("#s-vol"),f=o("#s-fov"),p="none",d=null;function v(U){if((!U||U==="sens")&&(i.input.sensitivity=n.sens),(!U||U==="invertY")&&(i.input.invertY=n.invertY),!U||U==="volume")try{i.audio&&i.audio.setVolume&&i.audio.setVolume(n.volume)}catch(T){console.error(T)}if((!U||U==="fov")&&i.player&&i.player.setFov&&i.player.setFov(n.fov),U==="quality"||!U&&n.quality!=="auto"&&!i.params.shot&&!i.params.q&&n.quality!==(i.quality&&i.quality.name)){let T=Pr[n.quality];if(T)try{i.render&&i.render.setQuality?i.render.setQuality({...T}):i.quality={...T}}catch(D){console.error("[game] setQuality failed",D)}}}function g(){let U=n.quality==="auto"?i.quality&&i.quality.name:n.quality;for(let D of r(".seg button"))D.setAttribute("aria-pressed",String(D.dataset.q===U));u.value=n.sens,h.value=Math.round(n.volume*100),f.value=n.fov,o('[data-o="sens"]').textContent=n.sens.toFixed(2)+"\xD7",o('[data-o="vol"]').textContent=Math.round(n.volume*100)+"%",o('[data-o="fov"]').textContent=Math.round(n.fov)+"\xB0";let T=o('[data-act="invert"]');T.setAttribute("aria-pressed",String(n.invertY)),T.querySelector("span").textContent=n.invertY?"开启":"关闭",c("qnote").textContent=n.quality==="auto"?`已根据设备自动选择画质（${({low:"低",medium:"中",high:"高",ultra:"极高"})[U]||"默认"}），运行不流畅时可降低画质。`:"画质设置立即生效；阴影和反射需要片刻重新生成。"}u.addEventListener("input",()=>{n.sens=+u.value,v("sens"),g(),Wf(n)}),h.addEventListener("input",()=>{n.volume=+h.value/100,v("volume"),g(),Wf(n)}),f.addEventListener("input",()=>{n.fov=+f.value,v("fov"),g(),Wf(n)});let x=o('[data-row="fs"]'),y=o("#fs-t"),b=()=>document.fullscreenElement||document.webkitFullscreenElement||null,m=document.getElementById("app")||document.documentElement;m&&(m.requestFullscreen||m.webkitRequestFullscreen)&&document.fullscreenEnabled!==!1&&document.webkitFullscreenEnabled!==!1||(x.hidden=!0);function _(){y.textContent="当前环境不支持全屏"}function M(){try{if(b()){(document.exitFullscreen||document.webkitExitFullscreen).call(document);return}let U=(m.requestFullscreen||m.webkitRequestFullscreen).call(m);U&&U.catch&&U.catch(_)}catch{_()}}let E=()=>{y.textContent=b()?"退出全屏":"进入全屏"};document.addEventListener("fullscreenchange",E),document.addEventListener("webkitfullscreenchange",E);function w(U){d=document.activeElement,a.hidden=!1,s.classList.add("panel-open"),z(U||"settings");try{a.focus({preventScroll:!0})}catch{}}function S(){return a.hidden?!1:(a.hidden=!0,s.classList.remove("panel-open"),d&&d.focus&&s.contains(d)?d.focus():H(),!0)}function z(U){for(let T of r(".tab"))T.setAttribute("aria-selected",String(T.dataset.tab===U));for(let T of r(".panel-b"))T.hidden=T.dataset.pane!==U}function H(){let U=s.querySelector(`.m-screen[data-s="${p}"] .btn.primary`);if(U)try{U.focus({preventScroll:!0})}catch{}}s.addEventListener("click",U=>{let T=U.target.closest("button");if(!T||!s.contains(T))return;if(i.events.emit("ui:click",{}),T.dataset.q){n.quality=T.dataset.q,v("quality"),g(),Wf(n);return}if(T.dataset.tab){z(T.dataset.tab);return}let D=T.dataset.act;D==="about"?w("about"):D==="settings"?w("settings"):D==="controls"?w("controls"):D==="close-panel"?S():D==="invert"?(n.invertY=!n.invertY,v("invertY"),g(),Wf(n)):D==="fullscreen"?M():D&&e[D]&&e[D](U)}),s.addEventListener("mouseover",U=>{let T=U.target.closest("button");T&&U.relatedTarget&&!T.contains(U.relatedTarget)&&i.events.emit("ui:hover",{})}),s.addEventListener("keydown",U=>{if(U.code==="Escape"&&!a.hidden&&(S(),U.stopPropagation(),U.preventDefault()),U.code==="Tab"&&!a.hidden){let T=[...a.querySelectorAll("button, input")].filter(G=>G.offsetParent!==null);if(!T.length)return;let D=T[0],C=T[T.length-1];U.shiftKey&&document.activeElement===D?(C.focus(),U.preventDefault()):!U.shiftKey&&document.activeElement===C&&(D.focus(),U.preventDefault())}});let O=U=>(U=Math.max(0,Math.floor(U)),String(Math.floor(U/60)).padStart(2,"0")+":"+String(U%60).padStart(2,"0")),q={root:s,settings:n,fmtTime:O,get screen(){return p},get panelOpen(){return!a.hidden},closePanel:S,show(U){U!==p&&(p=U,s.dataset.screen=U,S(),s.classList.toggle("open",U!=="none"),U!=="none"?(g(),setTimeout(H,30)):document.activeElement&&s.contains(document.activeElement)&&document.activeElement.blur())},locationCard(U){l.classList.toggle("on",!!U)},setLookMode(U){c("lookmode").textContent=U||""},setDead({time:U,relays:T,total:D}){c("dead-time").textContent=O(U),c("dead-relays").textContent=`${T}/${D}`},setDebrief({time:U,accuracy:T,kills:D,retries:C,rating:G}){c("time").textContent=O(U),c("acc").textContent=T==null?"\u2014":Math.round(T*100)+"%",c("kills").textContent=String(D),c("retries").textContent=String(C),c("rating").textContent=G},applySettings:v};return g(),q}var Yi={introSeconds:3.5,retryIntroSeconds:1.3,interactRange:2.2,interactFacing:.45,cutSeconds:2.4,patrol:{gull:2,hound:1},waves:[{gull:3,hound:1},{gull:3,hound:2},{gull:4,hound:3}],maxAlive:9,spawnStagger:.85,spawnFar:18,pursuitEvery:7,pursuitMinAlive:4,pursuitExtra:5,titleSpeed:1.15,titleFov:50},jC=["北方","东北方","东方","东南方","南方","西南方","西方","西北方"],_l={intro:"几猫队员，这里是指挥中心。港区主控已封锁泊位。切断堆场、仓库、码头的三处中继。",contact:"你已被发现！空中有机械飞鸥，地面有机械猎犬。消灭它们。",cut:["第一处中继已断开。敌方已察觉，机械守卫正在赶来。","第二处中继已断开。敌方正全力围攻，小心应对。"],all:"三处中继全部断开！撤离艇在码头南端的舷梯旁，快撤！",low:"伤势严重！找掩体躲避，稍作恢复。",done:"几猫队员已登船，港区封锁解除。干得漂亮！"};// The eleven imported castings, wear textures and shader program are shared by
+// the whole squad. Each kit adds one small combined mesh per equipped joint.
 const mechPrefabCache = new WeakMap();
 const mechRigCache = new WeakMap();
 
-function makeMechFinish(THREE) {
+const MECH_VARIANTS = [
+  { name: '潮矛', color: '#426f9b', edge: '#a6b8bf', lamp: '#75ddff', shoulders: [1, .95, 1], torso: 1.00, barrel: 1.00 },
+  { name: '壁垒', color: '#d8d0b1', edge: '#806a4c', lamp: '#ffcb57', shoulders: [1.12, .87, 1.12], torso: 1.07, barrel: .71 },
+  { name: '铁砧', color: '#667179', edge: '#a4a8a7', lamp: '#ff6f42', shoulders: [1.04, .81, 1.12], torso: 1.12, barrel: .45 },
+  { name: '赤刃', color: '#a23f42', edge: '#d69882', lamp: '#ffa139', shoulders: [.77, .77, .81], torso: .88, barrel: .69 },
+  { name: '夜鹭', color: '#677e54', edge: '#afb18a', lamp: '#91ffc1', shoulders: [.62, .68, .68], torso: .84, barrel: .77 },
+  { name: '砂钳', color: '#bf9652', edge: '#ece0a7', lamp: '#7be1ef', shoulders: [.84, .74, .94], torso: 1.02, barrel: .63 },
+  { name: '熔炉', color: '#454a50', edge: '#e58a3d', lamp: '#ff913b', shoulders: [1.02, .83, 1.06], torso: 1.09, barrel: .46 },
+  { name: '白棘', color: '#c4d2d7', edge: '#45647e', lamp: '#7bd4ff', shoulders: [.78, .82, .83], torso: .92, barrel: .80 },
+];
+
+function makeMechTextures(THREE) {
   const size = 256;
   const height = new Float32Array(size * size);
   const chip = new Float32Array(height.length);
@@ -6504,6 +6515,12 @@ function makeMechFinish(THREE) {
     128 + (height[at(x - 1, y)] - height[at(x + 1, y)]) * 130,
     128 + (height[at(x, y - 1)] - height[at(x, y + 1)]) * 130, 254,
   ]);
+  return { normals, surface };
+}
+
+function makeMechFinish(THREE, textures, variant) {
+  const { normals, surface } = textures;
+  const paint = new THREE.Color(variant.color), edge = new THREE.Color(variant.edge);
   const material = new THREE.MeshStandardMaterial({
     vertexColors: true, roughness: 1, metalness: 1, normalMap: normals,
     normalScale: new THREE.Vector2(.29, .29), envMapIntensity: 1.18,
@@ -6512,8 +6529,19 @@ function makeMechFinish(THREE) {
   material.userData.keepEnvIntensity = true;
   material.onBeforeCompile = shader => {
     shader.uniforms.mechWearMap = { value: surface };
+    shader.uniforms.mechPaint = { value: paint };
+    shader.uniforms.mechTrim = { value: edge };
+    shader.uniforms.mechLamp = { value: new THREE.Color(variant.lamp) };
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute vec3 mechFinish; attribute float mechCavity; varying vec3 vMechFinish; varying vec2 vMechWearUv; varying float vMechCavity;')
+      .replace('#include <common>', '#include <common>\nattribute vec3 mechFinish; attribute float mechCavity; attribute float mechCoat; uniform vec3 mechPaint, mechTrim, mechLamp; varying vec3 vMechFinish; varying vec2 vMechWearUv; varying float vMechCavity;')
+      .replace('#include <color_vertex>', `#include <color_vertex>
+        if (mechCoat > 0.5) {
+          if (mechCoat < 1.5) vColor.xyz = mechPaint * .47;
+          else if (mechCoat < 2.5) vColor.xyz = mechPaint;
+          else if (mechCoat < 3.5) vColor.xyz = mix(mechPaint, vec3(.90), .12);
+          else if (mechCoat < 4.5) vColor.xyz = mechTrim;
+          else vColor.xyz = mechLamp;
+        }`)
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvMechFinish=mechFinish; vMechWearUv=uv; vMechCavity=mechCavity;');
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', '#include <common>\nuniform sampler2D mechWearMap; varying vec3 vMechFinish; varying vec2 vMechWearUv; varying float vMechCavity;')
@@ -6544,7 +6572,7 @@ function makeMechFinish(THREE) {
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
         totalEmissiveRadiance += diffuseColor.rgb * (4.0*vMechFinish.z);`);
   };
-  material.customProgramCacheKey = () => 'saltline-hunter-pbr-v1';
+  material.customProgramCacheKey = () => 'saltline-squad-pbr-v2';
   return material;
 }
 
@@ -6555,12 +6583,13 @@ function decodeMechStream(text, Type) {
   return new Type(bytes.buffer);
 }
 
-function createMechModel(THREE, meshData) {
-  const previous = mechPrefabCache.get(meshData);
-  if (previous) return previous.clone();
+function makeMechChassis(THREE, meshData) {
   const root = new THREE.Group();
-  const material = makeMechFinish(THREE);
   const palette = meshData.palette.map(value => new THREE.Color(value));
+  // Classify only the factory coatings. Replacement Blender materials retain
+  // their exported color, and the pistons, exhaust and exposed steel stay bare.
+  const factoryCoats = { '#304855': 1, '#546b77': 2, '#69818d': 3, '#afa99a': 4, '#cdc7ad': 4, '#7ee6df': 5 };
+  const coats = meshData.palette.map(color => factoryCoats[color.toLowerCase()] || 0);
   const groups = new Map(), pivots = new Map();
   for (const part of meshData.parts) {
     const group = new THREE.Group();
@@ -6585,7 +6614,9 @@ function createMechModel(THREE, meshData) {
     const finishes = new Float32Array(packed.length);
     const uv = new Float32Array(ids.length * 2);
     const cavities = new Float32Array(ids.length);
+    const paint = new Uint8Array(ids.length);
     for (let v = 0; v < ids.length; v++) {
+      paint[v] = coats[ids[v]];
       cavities[v] = cavityBytes ? cavityBytes[v] / 255 : 1;
       const i = v * 3, j = v * 2;
       const x = positions[i] = packed[i] / quantizer;
@@ -6615,11 +6646,12 @@ function createMechModel(THREE, meshData) {
     geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
     geometry.setAttribute('mechFinish', new THREE.BufferAttribute(finishes, 3));
     geometry.setAttribute('mechCavity', new THREE.BufferAttribute(cavities, 1));
+    geometry.setAttribute('mechCoat', new THREE.BufferAttribute(paint, 1));
     geometry.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
     geometry.setIndex(new THREE.BufferAttribute(decodeMechStream(part.i, Uint16Array), 1));
     geometry.computeBoundingBox();
     geometry.computeBoundingSphere();
-    const mesh = new THREE.Mesh(geometry, material);
+    const mesh = new THREE.Mesh(geometry);
     mesh.castShadow = mesh.receiveShadow = true;
     const major = /^(body|head|arm[LR]|leg[LR])$/.test(part.name) ? part.name
       : part.name.startsWith('knee') ? 'leg' + part.name.slice(-1) : 'arm' + part.name.slice(-1);
@@ -6634,8 +6666,261 @@ function createMechModel(THREE, meshData) {
   const mount = meshData.sockets?.muzzle || { parent: 'elbowR', position: [1.317, 2.562, .849] };
   socket.position.fromArray(mount.position).sub(new THREE.Vector3().fromArray(pivots.get(mount.parent)));
   groups.get(mount.parent).add(socket);
-  mechPrefabCache.set(meshData, root);
-  return root.clone();
+  return root;
+}
+
+// Build the field equipment in neutral model coordinates. A kit is converted
+// to joint-local positions when written, so it follows all imported pivots.
+function makeMechKit(T, meshData, root, material) {
+  const parts = new Map(), pivots = new Map(meshData.parts.map(p => [p.name, p.pivot]));
+  // Palette entries and physical finishes are the ones used by the castings.
+  const surfaces = { shade: [3, 1], paint: [4, 2], lit: [16, 3], trim: [6, 4], lamp: [12, 5],
+    steel: [2, 0], metal: [1, 0], black: [0, 0], rubber: [13, 0], brass: [14, 0], amber: [10, 0] };
+  const colors = meshData.palette.map(value => new T.Color(value));
+  function triangle(node, a, b, c, surface) {
+    let data = parts.get(node);
+    if (!data) {
+      data = { position: [], color: [], finish: [], coat: [], uv: [], cavity: [] };
+      parts.set(node, data);
+    }
+    const [index, coat] = surfaces[surface], pivot = pivots.get(node);
+    const color = colors[index], finish = meshData.finishes[index];
+    for (const [x, y, z] of [a, b, c]) {
+      data.position.push(x - pivot[0], y - pivot[1], z - pivot[2]);
+      data.uv.push((x + z * .65 + y * .14) * 2.45, (y - z * .42 + x * .21) * 2.45);
+      data.color.push(color.r, color.g, color.b);
+      data.finish.push(finish[0], finish[1], Math.min(1, finish[2] * .25));
+      data.coat.push(coat);
+      data.cavity.push(surface === 'black' ? .74 : .95);
+    }
+  }
+  function bridge(node, back, front, surface) {
+    for (let i = 0; i < back.length; i++) {
+      const j = (i + 1) % back.length;
+      triangle(node, back[i], back[j], front[j], surface);
+      triangle(node, back[i], front[j], front[i], surface);
+    }
+  }
+  function cap(node, ring, center, surface, reverse = false) {
+    for (let i = 0; i < ring.length; i++) {
+      const a = ring[i], b = ring[(i + 1) % ring.length];
+      triangle(node, center, reverse ? b : a, reverse ? a : b, surface);
+    }
+  }
+  // Chamfer the front and back edges of an armor plate. Optional rake tips
+  // the plate fore or aft without changing the cut of its front silhouette.
+  function plate(node, outline, back, front, face = 'paint', rim = 'shade', rake = 0) {
+    let area = 0, cx = 0, cy = 0;
+    for (let i = 0; i < outline.length; i++) {
+      const [x, y] = outline[i], [u, v] = outline[(i + 1) % outline.length];
+      area += x * v - u * y; cx += x; cy += y;
+    }
+    cx /= outline.length; cy /= outline.length;
+    const shape = area < 0 ? outline.slice().reverse() : outline;
+    function ring(z, k) {
+      return shape.map(([x, y]) => [cx + (x - cx) * k, cy + (y - cy) * k, z + (y - cy) * rake * k]);
+    }
+    const zBevel = Math.min(.055, (front - back) * .27);
+    const rear = ring(back, .90), outside = ring(back + zBevel, 1);
+    const bevel = ring(front - zBevel, 1), inset = ring(front, .87);
+    cap(node, rear, [cx,cy,back], rim, true);
+    bridge(node, rear, outside, rim); bridge(node, outside, bevel, rim);
+    bridge(node, bevel, inset, face === 'lamp' ? face : rim);
+    cap(node, inset, [cx,cy,front], face);
+  }
+  function mirror(shape, sign) { return shape.map(([x,y]) => [sign*x, y]); }
+  function box(node, x, y, z, w, h, depth, face = 'paint', rim = 'shade') {
+    const a=w/2, b=h/2, cut=Math.min(a,b)*.32;
+    plate(node, [[x-a+cut,y-b],[x+a-cut,y-b],[x+a,y-b+cut],[x+a,y+b-cut],
+      [x+a-cut,y+b],[x-a+cut,y+b],[x-a,y+b-cut],[x-a,y-b+cut]], z-depth/2, z+depth/2, face, rim);
+  }
+  // Each [distance, radius, finish] describes a ring and the band following
+  // it. Reversing the axial distance at the lip produces a genuine open bore.
+  function lathe(node, from, to, profile, sides = 10) {
+    const origin = new T.Vector3(...from), axis = new T.Vector3(...to).sub(origin).normalize();
+    const across = new T.Vector3().crossVectors(Math.abs(axis.y) < .9 ? new T.Vector3(0,1,0) : new T.Vector3(0,0,1), axis).normalize();
+    const up = new T.Vector3().crossVectors(axis, across);
+    const rings = profile.map(([distance, radius]) => {
+      const center = origin.clone().addScaledVector(axis, distance);
+      return Array.from({length: sides}, (_, i) => {
+        const angle = 2 * Math.PI * i / sides;
+        return center.clone().addScaledVector(across, radius*Math.cos(angle)).addScaledVector(up, radius*Math.sin(angle)).toArray();
+      });
+    });
+    const centerAt = (i) => origin.clone().addScaledVector(axis, profile[i][0]).toArray();
+    cap(node, rings[0], centerAt(0), profile[0][2], true);
+    for (let i=0; i<rings.length-1; i++) bridge(node, rings[i], rings[i+1], profile[i][2]);
+    const last = rings.length-1;
+    cap(node, rings[last], centerAt(last), profile[last][2]);
+  }
+  function rod(node, from, to, radius, surface = 'metal', sides = 8) {
+    const length = Math.hypot(...to.map((v, i) => v - from[i]));
+    lathe(node, from, to, [[0,radius*.82,surface],[length*.08,radius,surface],
+      [length*.92,radius,surface],[length,radius*.82,surface]], sides);
+  }
+  function gun(node, x, y, start, end, r, jacket = 'paint') {
+    const l=end-start, d=Math.min(l*.15,r*.50);
+    lathe(node,[x,y,start],[x,y,end],[[0,r*.78,'metal'],[l*.08,r,jacket],
+      [l*.30,r,jacket],[l*.33,r*.75,'metal'],[l*.70,r*.68,'metal'],
+      [l*.76,r*.98,jacket],[l-d*.45,r*.98,'steel'],[l,r*.87,'metal'],
+      [l,r*.60,'black'],[l-d,r*.56,'black'],[l-d,r*.25,'lamp']],12);
+  }
+  function optic(node, x, y, z, radius) {
+    lathe(node,[x,y,z],[x,y,z+1],[[0,radius*.86,'black'],[.035,radius,'metal'],
+      [.077,radius,'trim'],[.092,radius*.84,'black'],[.088,radius*.68,'lamp'],
+      [.108,radius*.52,'lamp']],12);
+  }
+  function finish() {
+    for (const [node, data] of parts) {
+      const group = root.getObjectByName(node), geo = new T.BufferGeometry();
+      geo.setAttribute('position',new T.Float32BufferAttribute(data.position,3));
+      geo.setAttribute('color',new T.Float32BufferAttribute(data.color,3));
+      geo.setAttribute('normal',new T.Float32BufferAttribute(data.position.length,3));
+      geo.setAttribute('uv',new T.Float32BufferAttribute(data.uv,2));
+      geo.setAttribute('mechFinish',new T.Float32BufferAttribute(data.finish,3));
+      geo.setAttribute('mechCavity',new T.Float32BufferAttribute(data.cavity,1));
+      geo.setAttribute('mechCoat',new T.Uint8BufferAttribute(data.coat,1));
+      geo.computeVertexNormals(); geo.computeBoundingBox(); geo.computeBoundingSphere();
+      const mesh = new T.Mesh(geo,material);
+      mesh.name = node + ' field kit'; mesh.userData.mechPart = group.userData.mechPart;
+      mesh.castShadow = mesh.receiveShadow = true; group.add(mesh);
+    }
+  }
+  return { plate, box, rod, gun, optic, mirror, finish };
+}
+
+function fitMechVariant(T, meshData, root, variantId, material) {
+  const variant = MECH_VARIANTS[variantId];
+  const { plate, box, rod, gun, optic, mirror, finish } = makeMechKit(T, meshData, root, material);
+  root.traverse(object => { if (object.isMesh) object.material = material; });
+  root.getObjectByName('body casting').scale.x = variant.torso;
+  for (const node of ['armL', 'armR']) root.getObjectByName(node + ' casting').scale.fromArray(variant.shoulders);
+  const socket = root.getObjectByName('muzzleSocket'), elbow = 'elbowR';
+  const mount = meshData.parts.find(p => p.name === socket.parent.name).pivot;
+  root.getObjectByName(elbow + ' casting').scale.z = variant.barrel;
+  socket.position.z *= variant.barrel;
+  // Added barrels start inside the transformed Blender muzzle or its receiver.
+  const x = socket.position.x + mount[0], y = socket.position.y + mount[1], z = socket.position.z + mount[2];
+  function activeBarrel(dx, dy, start, end, radius, jacket) {
+    gun(elbow, x+dx, y+dy, z+start, z+end, radius, jacket);
+    socket.position.set(x+dx-mount[0], y+dy-mount[1], z+end-mount[2]);
+  }
+  function shoulder(sign, outline, back, front, face, rim, rake) {
+    plate(sign < 0 ? 'armL' : 'armR', mirror(outline,sign), back,front,face,rim,rake);
+  }
+  function faceplate(outline, back, front, face, rim) {
+    plate('head',outline,back,front,face,rim);
+  }
+  function visor(points, z = .647) { faceplate(points,z-.025,z,'lamp','black'); }
+  if (variantId === 0) {
+    // Breakwater assault. Peaked brow, split shoulder fins, extended lance with a front sight.
+    faceplate([[-.30,4.36],[-.17,4.49],[.14,4.49],[.31,4.35],[.13,4.24],[-.13,4.24]],.31,.603,'paint','shade');
+    visor([[-.24,4.35],[.24,4.35],[.16,4.31],[-.16,4.31]],.615);
+    for(const s of [-1,1]) {
+      shoulder(s,[[1.03,4.23],[1.55,4.53],[1.83,4.54],[1.61,4.10],[1.26,3.98]],-.31,.19,'paint','metal',-.32);
+    }
+    activeBarrel(0,0,-.17,.77,.145,'shade');
+    box(elbow,x,y+.14,z+.30,.065,.09,.43,'trim','metal');
+  } else if (variantId === 1) {
+    // A broad blast visor and layered tower shield extending below the knuckles.
+    faceplate([[-.38,4.14],[-.39,4.40],[-.27,4.51],[.27,4.51],[.39,4.40],[.38,4.14],[0,4.045]],.20,.62,'paint','metal');
+    box('head',0,4.32,.633,.54,.092,.055,'black','metal');
+    visor([[-.20,4.34],[.20,4.34],[.18,4.30],[-.18,4.30]],.671);
+    shoulder(-1,[[.92,4.13],[1.10,4.48],[1.78,4.53],[2.05,4.24],[1.93,3.69],[1.30,3.56]],-.36,.52,'paint','shade');
+    plate('elbowL',[[-2.25,3.01],[-2.02,3.32],[-1.40,3.39],[-1.12,3.17],[-1.18,2.38],[-1.53,1.66],[-1.92,1.87],[-2.16,2.36]],.23,.67,'paint','metal',.12);
+    plate('elbowL',[[-2.09,2.94],[-1.96,3.19],[-1.79,3.22],[-1.70,2.13],[-1.56,1.90],[-1.73,1.98],[-1.96,2.47]],.658,.74,'trim','metal',.12);
+    box('elbowL',-1.54,2.96,.713,.27,.11,.08,'black','metal');
+  } else if (variantId === 2) {
+    // Flat casemate, heavy shoulder bins and a side-by-side gun cradle.
+    box('head',0,4.33,.31,.89,.34,.64,'shade','metal');
+    for(const s of [-1,1]) {
+      optic('head',s*.235,4.36,.62,.094);
+      const node=s<0?'armL':'armR';
+      box(node,s*1.50,4.10,-.18,.88,.79,.96,'paint','metal');
+      for (let i=0;i<3;i++) box(node,s*1.51,3.91+i*.145,.315,.57,.047,.06,'black','metal');
+    }
+    box(elbow,x-.05,y,z+.08,.83,.44,.60,'shade','metal');
+    activeBarrel(-.22,0,-.16,1.05,.192,'paint');
+    gun(elbow,x+.22,y,z-.16,z+1.05,.192,'paint');
+    box('elbowL',-1.69,2.67,.08,.54,.79,.71,'shade','metal');
+  } else if (variantId === 3) {
+    // Split red mask, swept shoulders and a long asymmetric forearm cutter.
+    faceplate([[-.34,4.47],[-.12,4.42],[0,4.37],[.12,4.42],[.34,4.47],[.23,4.20],[0,4.06],[-.23,4.20]],.26,.62,'shade','metal');
+    for(const s of [-1,1]) {
+      visor(mirror([[.045,4.31],[.29,4.40],[.24,4.33],[.09,4.27]],s),.638);
+      shoulder(s,[[.91,4.06],[1.08,4.23],[1.90,4.51],[1.62,4.10],[1.35,3.89]],-.31,.34,'paint','metal',-.25);
+    }
+    plate('elbowL',[[-1.42,2.83],[-1.62,3.00],[-1.82,2.78],[-2.21,1.68],[-2.30,1.29],[-1.88,1.69],[-1.51,2.32]],.14,.42,'steel','metal',-.35);
+    plate('elbowL',[[-1.51,2.81],[-1.66,2.85],[-1.81,2.49],[-2.13,1.67],[-1.76,2.16]],.39,.455,'paint','shade',-.35);
+    plate('elbowL',[[-1.24,2.74],[-1.44,2.90],[-1.61,2.73],[-1.54,2.48],[-1.32,2.42]],.31,.53,'shade','metal');
+  } else if (variantId === 4) {
+    // Offset rangefinder, single whip, reduced shoulder castings and side aerial.
+    box('head',-.03,4.33,.37,.70,.31,.48,'shade','metal');
+    optic('head',-.15,4.33,.61,.173); optic('head',.14,4.36,.61,.068);
+    rod('head',[.21,4.39,.02],[.39,4.72,-.09],.029,'metal');
+    rod('head',[.375,4.69,-.08],[.43,4.80,-.10],.015,'trim');
+    shoulder(-1,[[1.01,3.91],[1.07,4.22],[1.35,4.32],[1.63,4.12],[1.48,3.91]],-.16,.24,'shade','metal');
+    box('armL',-1.44,4.28,.055,.68,.26,.38,'paint','metal');
+    optic('armL',-1.61,4.28,.25,.085);
+    rod('armR',[1.27,4.11,-.22],[1.58,4.55,-.39],.035,'metal');
+    box(elbow,x,y+.19,z-.17,.13,.15,.61,'shade','metal');
+  } else if (variantId === 5) {
+    // Caged cab, winch drum and two excavator jaws with a clear opening.
+    box('head',0,4.32,.36,.78,.42,.49,'paint','shade');
+    box('head',0,4.33,.62,.61,.20,.068,'black','metal');
+    for(const i of [-1,0,1]) box('head',i*.187,4.34,.66,.126,.099,.034,'lamp','metal');
+    box('armR',1.45,4.03,-.08,.72,.54,.82,'paint','shade');
+    rod('armL',[-1.80,4.02,-.10],[-1.11,4.02,-.10],.31,'metal',12);
+    for(const xx of [-1.76,-1.18]) rod('armL',[xx-.045,4.02,-.10],[xx+.045,4.02,-.10],.365,'trim',12);
+    box('handL',-1.50,2.12,.33,.74,.36,.52,'paint','metal');
+    plate('handL',[[-1.67,2.19],[-1.92,2.19],[-2.12,1.79],[-2.00,1.41],[-1.77,1.32],[-1.86,1.66],[-1.68,1.88]],.25,.61,'paint','metal');
+    plate('handL',[[-1.33,2.18],[-1.12,2.11],[-1.00,1.75],[-1.12,1.49],[-1.36,1.33],[-1.24,1.69],[-1.36,1.90]],.25,.61,'paint','metal');
+    for(const xx of [-1.76,-1.24]) optic('handL',xx,2.05,.575,.069);
+  } else if (variantId === 6) {
+    // Armored furnace mask, orange shoulder bumpers and a five-bore rotary cage.
+    faceplate([[-.34,4.37],[-.19,4.53],[.19,4.53],[.34,4.37],[.27,4.13],[.13,4.055],[-.13,4.055],[-.27,4.13]],.19,.64,'shade','metal');
+    for(const xx of [-.16,0,.16]) box('head',xx,4.295,.655,.065,.193,.05,'lamp','black');
+    for(const s of [-1,1]) {
+      shoulder(s,[[.99,4.13],[1.18,4.43],[1.66,4.44],[1.94,4.15],[1.84,3.89],[1.40,3.79]],-.32,.45,'shade','metal');
+      shoulder(s,[[1.44,4.41],[1.61,4.41],[1.86,4.17],[1.82,4.05],[1.73,4.10]],.442,.492,'trim','metal');
+    }
+    rod(elbow,[x,y,z-.23],[x,y,z+.43],.417,'metal',12);
+    rod(elbow,[x,y,z+.48],[x,y,z+.64],.395,'trim',12);
+    for(let i=0;i<5;i++){
+      const angle=Math.PI/2 + i*Math.PI*2/5, dx=.23*Math.cos(angle), dy=.23*Math.sin(angle);
+      if(i===0) activeBarrel(dx,dy,-.06,.94,.119,'metal');
+      else gun(elbow,x+dx,y+dy,z-.06,z+.94,.119,'metal');
+    }
+  } else {
+    // Faceted wedge helmet and paired dorsal vanes sweep up behind the shoulders.
+    faceplate([[-.37,4.36],[0,4.63],[.37,4.36],[.16,4.18],[0,4.09],[-.16,4.18]],.23,.66,'paint','shade');
+    for(const s of [-1,1]){
+      visor(mirror([[.025,4.28],[.29,4.37],[.21,4.29],[.055,4.24]],s),.684);
+      plate('body',mirror([[.42,3.81],[.52,4.18],[1.02,4.70],[.89,4.18],[.73,3.86]],s),-.48,-.17,'trim','metal',-.64);
+      shoulder(s,[[.94,4.15],[1.17,4.37],[1.86,4.20],[1.55,4.01],[1.33,3.92]],-.27,.34,'lit','shade');
+      shoulder(s,[[1.24,4.32],[1.59,4.24],[1.61,4.21],[1.32,4.25]],.327,.357,'trim','metal');
+    }
+    activeBarrel(0,0,-.16,.52,.133,'shade');
+    for(const s of [-1,1]) rod(elbow,[x+s*.21,y,z-.25],[x+s*.14,y,z+.41],.052,'trim');
+  }
+  finish();
+  root.userData.variantId = variantId;
+}
+
+function createMechModel(T, meshData, variantId = 0) {
+  let cache = mechPrefabCache.get(meshData);
+  if (!cache) {
+    cache = { chassis: makeMechChassis(T,meshData), textures: makeMechTextures(T), prefabs: new Map() };
+    mechPrefabCache.set(meshData,cache);
+  }
+  if (!Number.isInteger(variantId) || !MECH_VARIANTS[variantId]) variantId = 0;
+  if (!cache.prefabs.has(variantId)) {
+    const prefab = cache.chassis.clone();
+    const material = makeMechFinish(T,cache.textures,MECH_VARIANTS[variantId]);
+    fitMechVariant(T,meshData,prefab,variantId,material);
+    cache.prefabs.set(variantId,prefab);
+  }
+  return cache.prefabs.get(variantId).clone();
 }
 
 function animateMechRig(root, parameters) {
@@ -6668,8 +6953,11 @@ function createMechCombat(game, menus, startPlaying, changeState) {
   const rules = Object.freeze({
     enemies: 8, duration: 180, playerHP: 100, playerArmor: 100, enemyHP: 150, enemyArmor: 50,
     damage: 34, headMultiplier: 3, limbMultiplier: 0.75, armorFraction: 0.5,
-    magazine: 30, reserve: 90, rpm: 600, reload: 2.3, enemyDamage: 12, windup: 0.26,
+    magazine: 30, reserve: 240, killAmmo: 15, rpm: 600, reload: 2.3, enemyDamage: 12, windup: 0.26,
+    mechScale: 0.50,
   });
+  const dimensions = { scale: rules.mechScale, height: 4.569 * rules.mechScale,
+    radius: 1.1 * rules.mechScale, laneRadius: 1.16 * rules.mechScale, senseHeight: 2.9 * rules.mechScale };
 
   const menu = menus.root;
   const title = menu.querySelector('[data-s="title"]');
@@ -6702,7 +6990,7 @@ function createMechCombat(game, menus, startPlaying, changeState) {
     <details class="mc-rules"><summary>战斗规则</summary>
       <p>回合内击毁全部 ${rules.enemies} 架机甲即获胜。生命归零或超时即失败，生命不会自动恢复。</p>
       <p>每架机甲 ${rules.enemyHP} 生命、${rules.enemyArmor} 护甲。步枪基础伤害 ${rules.damage}，头部 ×${rules.headMultiplier}，四肢 ×${rules.limbMultiplier}。护甲可抵消一半伤害，腿部命中直接扣生命。</p>
-      <p>弹匣 ${rules.magazine} 发，备用 ${rules.reserve} 发，射速 ${rules.rpm} 发/分，换弹 ${rules.reload} 秒。移动时散布增大，停步或蹲下提高精度。</p>
+      <p>弹匣 ${rules.magazine} 发，备用 ${rules.reserve} 发；每击毁一台机甲，补给 ${rules.killAmmo} 发备用弹。射速 ${rules.rpm} 发/分，换弹 ${rules.reload} 秒。移动时散布增大，停步或蹲下提高精度。</p>
       <p>炮口亮起后机甲将连射，每发命中造成 ${rules.enemyDamage} 点基础伤害。墙壁和集装箱可挡住炮火。</p>
     </details>`);
   restart.insertAdjacentHTML('afterend', '<button class="btn" data-act="mechHome" hidden>返回主菜单</button>');
@@ -6739,7 +7027,8 @@ function createMechCombat(game, menus, startPlaying, changeState) {
   let prepared = false;
   let titleTime = 0;
   let titleFade = 0;
-  let preview, previewRig, prefab, shadowTemplate, lanes, tagHeight, upperWidthRatio;
+  let preview, previewRig, shadowTemplate, lanes, previewIndex = -1;
+  const prefabs = [], previews = [], previewRigs = [], profiles = [];
   let hudTimer = 0, nextFocusCheck = 0, focusedUnit = null;
   const onscreen = [];
   const radioContact = makeVector();
@@ -6756,8 +7045,10 @@ function createMechCombat(game, menus, startPlaying, changeState) {
   const focusOrigin = makeVector(), focusDirection = makeVector(), weaponMount = makeVector();
   const velocity = makeVector(), endpoint = makeVector(), direction = makeVector(), nextPoint = makeVector();
 
-  function buildModel() {
-    return createMechModel(T, meshData);
+  function buildModel(variantId) {
+    const root = createMechModel(T, meshData, variantId);
+    root.scale.setScalar(dimensions.scale);
+    return root;
   }
 
   function collectRig(root) {
@@ -6846,7 +7137,8 @@ function createMechCombat(game, menus, startPlaying, changeState) {
   }
 
   function buildUnit(id) {
-    const root = prefab.clone();
+    const root = prefabs[id].clone();
+    const variant = MECH_VARIANTS[id];
     const bones = collectRig(root);
     const warning = new T.Mesh(new T.SphereGeometry(0.13, 7, 5),
       new T.MeshBasicMaterial({ color: 0xff5d20, toneMapped: false }));
@@ -6857,15 +7149,15 @@ function createMechCombat(game, menus, startPlaying, changeState) {
     const tag = document.createElement('div');
     tag.className = 'mc-enemy';
     tag.hidden = true;
-    const callsign = '铸潮 ' + String(id + 1).padStart(2, '0');
+    const callsign = variant.name + ' ' + String(id + 1).padStart(2, '0');
     tag.innerHTML = `<div class="mc-enemy-top"><b class="mc-enemy-name">${callsign}</b><span class="mc-enemy-status"></span></div>
       <div class="mc-enemy-track hp"><i></i></div><div class="mc-enemy-track armor"><i></i></div>
       <span class="mc-enemy-readout"></span>`;
     labels.append(tag);
     const unit = {
-      id, name: callsign, type: 'mech', root, pos: root.position, bones, pose: { ...neutralPose }, warning, hp: 0, armor: 0,
+      id, variantId: id, name: callsign, type: 'mech', root, pos: root.position, bones, pose: { ...neutralPose }, warning, hp: 0, armor: 0,
       alive: false, mode: 'patrol', home: makeVector(), goal: makeVector(), aimPoint: makeVector(), lastContact: makeVector(),
-      tag, marker: {}, hpBar: tag.querySelector('.hp i'), armorBar: tag.querySelector('.armor i'),
+      tag, marker: {}, profile: profiles[id], hpBar: tag.querySelector('.hp i'), armorBar: tag.querySelector('.armor i'),
       readout: tag.querySelector('.mc-enemy-readout'), status: tag.querySelector('.mc-enemy-status'),
       path: [], waypoint: 0, repath: 0, step: 0, cooldown: 0, windup: 0, burst: 0, shotGap: 0,
       spotted: false, seesPlayer: false, distance: 0, sense: 0, wreckAge: 0,
@@ -6880,24 +7172,42 @@ function createMechCombat(game, menus, startPlaying, changeState) {
 
   function prepare() {
     if (prepared) return;
-    prefab = buildModel();
-    const bounds = new T.Box3().setFromObject(prefab);
-    tagHeight = bounds.max.y + 0.14;
-    upperWidthRatio = 0.45 * (bounds.max.x - bounds.min.x) / (tagHeight * 0.52);
-    for (const side of ['L', 'R']) soles[side] = measureSole(prefab.getObjectByName('knee' + side));
-    preview = prefab.clone();
-    previewRig = collectRig(preview);
-    preview.name = 'Breakwater title preview';
-    attachShadow(preview);
-    game.scene.add(preview);
+    for (let i = 0; i < rules.enemies; i++) {
+      const prefab = buildModel(i);
+      const bounds = new T.Box3().setFromObject(prefab);
+      const tagHeight = bounds.max.y + 0.14;
+      const muzzleOffset = prefab.getObjectByName('muzzleSocket').getWorldPosition(makeVector());
+      profiles.push({ tagHeight, muzzleOffset,
+        upperWidthRatio: 0.45 * (bounds.max.x - bounds.min.x) / (tagHeight * 0.52) });
+      dimensions.height = Math.max(dimensions.height, bounds.max.y);
+      prefabs.push(prefab);
+      const model = prefab.clone();
+      model.name = 'Breakwater title preview ' + i;
+      model.visible = false;
+      attachShadow(model);
+      previews.push(model);
+      previewRigs.push(collectRig(model));
+      game.scene.add(model);
+    }
+    Object.freeze(dimensions);
+    // All eight kits share the same load-bearing legs and sole geometry.
+    for (const side of ['L', 'R']) soles[side] = measureSole(prefabs[0].getObjectByName('knee' + side));
     for (let i = 0; i < rules.enemies; i++) enemies.push(buildUnit(i));
     prepared = true;
   }
 
   function titleView(dt) {
     prepare();
-    preview.visible = true;
     titleTime += dt;
+    const index = Math.floor(titleTime / 5) % previews.length;
+    if (index !== previewIndex) {
+      if (preview) preview.visible = false;
+      previewIndex = index;
+      preview = previews[index];
+      previewRig = previewRigs[index];
+      title.querySelector('.m-eyebrow span:nth-child(2)').textContent = '敌机档案 · ' + MECH_VARIANTS[index].name;
+    }
+    preview.visible = true;
     titleFade = Math.max(0, titleFade - dt * 2);
     preview.position.set(-23.3, 0, 6);
     preview.rotation.y = -1.76 + Math.sin(titleTime * 0.20) * 0.035;
@@ -6912,10 +7222,18 @@ function createMechCombat(game, menus, startPlaying, changeState) {
     // portrait window reaches the limit of that clear camera track.
     const lens = 2 * Math.atan(Math.tan(55 * Math.PI / 360) * fitDistance / distance) * 180 / Math.PI;
     if (!game.params.fov && Math.abs(c.fov - lens) > 0.001) { c.fov = lens; c.updateProjectionMatrix(); }
+    // In a narrow panel the briefing occupies the upper half. Shift the
+    // title projection down into its clear lower area without enlarging a unit.
+    const viewY = -350 * portrait;
+    if (portrait > 0) {
+      if (!c.view?.enabled || Math.abs(c.view.offsetY - viewY) > 0.01 || Math.abs(c.view.fullWidth - aspect * 1000) > 0.01) {
+        c.setViewOffset(aspect * 1000, 1000, 0, viewY, aspect * 1000, 1000);
+      }
+    } else if (c.view?.enabled) c.clearViewOffset();
     c.position.set(-30.6 - 0.98 * back, 1.65 + Math.sin(titleTime * 0.18) * 0.06, 7.5 + 0.20 * back);
     const offset = 0.48 * aspect * distance * Math.tan(c.fov * Math.PI / 360);
     c.lookAt(T.MathUtils.lerp(-21, preview.position.x - 0.20 * offset, portrait),
-      T.MathUtils.lerp(2.1, 2.0, portrait),
+      T.MathUtils.lerp(2.1, 2.0, portrait) * dimensions.scale,
       T.MathUtils.lerp(2.35, preview.position.z - 0.98 * offset, portrait));
     game.render.post.fade = titleFade;
     return false;
@@ -6950,10 +7268,10 @@ function createMechCombat(game, menus, startPlaying, changeState) {
   function fits(x, z) {
     if (!game.physics.nav.isWalkable(x, z)) return false;
     for (const box of game.physics.boxes) {
-      if (box.bulletOnly || box.max.y < 0.4 || box.min.y > 4.65) continue;
+      if (box.bulletOnly || box.max.y < 0.4 || box.min.y > dimensions.height) continue;
       const dx = x - Math.max(box.min.x, Math.min(x, box.max.x));
       const dz = z - Math.max(box.min.z, Math.min(z, box.max.z));
-      if (dx * dx + dz * dz < 1.16 * 1.16) return false;
+      if (dx * dx + dz * dz < dimensions.laneRadius * dimensions.laneRadius) return false;
     }
     return true;
   }
@@ -6965,9 +7283,33 @@ function createMechCombat(game, menus, startPlaying, changeState) {
     const { w, h, minX, minZ, cell } = grid;
     const size = w * h, valid = new Uint8Array(size);
     const parents = new Int32Array(size), queue = new Int32Array(size);
+    const traffic = new Uint8Array(size), posts = [];
+    const postEye = makeVector(), contactEye = makeVector(), postMuzzle = makeVector(), destination = makeVector();
+    const neighbors = [-w, w, -1, 1];
+    const ranges = [13, 19, 17, 24, 27, 29, 32, 34];
+    const sectors = [0.17, 0.08, 1.38, -1.18, 0.92, -0.75, 0.33, -1.62];
     const xAt = i => minX + (i % w + 0.5) * cell;
     const zAt = i => minZ + (Math.floor(i / w) + 0.5) * cell;
     for (let i = 0; i < size; i++) valid[i] = !grid.blocked[i] && fits(xAt(i), zAt(i)) ? 1 : 0;
+    const connected = new Uint8Array(size), entrance = nearest(game.player.pos);
+    if (entrance >= 0) {
+      connected[entrance] = 1; queue[0] = entrance;
+      let read = 0, write = 1;
+      while (read < write) {
+        const node = queue[read++];
+        for (const offset of neighbors) {
+          const n = node + offset;
+          if (!valid[n] || connected[n]) continue;
+          connected[n] = 1; queue[write++] = n;
+        }
+      }
+    }
+    for (let row = 1; row < h - 1; row += 2) {
+      for (let col = 1 + (row % 4 === 1 ? 0 : 1); col < w - 1; col += 2) {
+        const i = row * w + col;
+        if (connected[i]) posts.push({ x: xAt(i), z: zAt(i) });
+      }
+    }
 
     function nearest(pos) {
       let best = -1, distance = Infinity;
@@ -6983,24 +7325,51 @@ function createMechCombat(game, menus, startPlaying, changeState) {
       return best;
     }
 
-    function path(start, end, completeOnly = false) {
+    function markTraffic(x, z, radius) {
+      const col = Math.floor((x - minX) / cell), row = Math.floor((z - minZ) / cell);
+      const reach = Math.ceil(radius / cell);
+      for (let rz = Math.max(0, row - reach); rz <= Math.min(h - 1, row + reach); rz++) {
+        for (let cx = Math.max(0, col - reach); cx <= Math.min(w - 1, col + reach); cx++) {
+          const i = rz * w + cx;
+          if ((xAt(i) - x) ** 2 + (zAt(i) - z) ** 2 <= radius * radius) traffic[i] = 1;
+        }
+      }
+    }
+
+    function path(start, end, completeOnly = false, unit = null) {
       const first = nearest(start), target = nearest(end);
       if (first < 0) return [];
-      parents.fill(-1);
-      parents[first] = first;
-      queue[0] = first;
-      let read = 0, write = 1, closest = first, distance = Infinity;
-      while (read < write) {
-        const node = queue[read++];
-        const d = (xAt(node) - end.x) ** 2 + (zAt(node) - end.z) ** 2;
-        if (d < distance) { distance = d; closest = node; }
-        if (node === target) { closest = node; break; }
-        // The outside ring is blocked in the upstream grid.
-        for (const n of [node - w, node + w, node - 1, node + 1]) {
-          if (!valid[n] || parents[n] !== -1) continue;
-          parents[n] = node;
-          queue[write++] = n;
+      if (unit) {
+        traffic.fill(0);
+        for (const other of enemies) {
+          if (other === unit || !other.alive) continue;
+          markTraffic(other.pos.x, other.pos.z, 1.85);
+          const step = other.path[other.waypoint];
+          if (step) {
+            const dx = step.x - other.pos.x, dz = step.z - other.pos.z;
+            const t = Math.min(1, 2.8 / Math.max(0.01, Math.hypot(dx, dz)));
+            markTraffic(other.pos.x + dx * t, other.pos.z + dz * t, 1.25);
+          }
         }
+      }
+      // Prefer a route around traffic. A single-width aisle falls back to its
+      // physical path and the followers yield instead of taking the same space.
+      let closest = first;
+      for (let avoid = unit ? 1 : 0; avoid >= 0; avoid--) {
+        parents.fill(-1); parents[first] = first; queue[0] = first;
+        let read = 0, write = 1, distance = Infinity;
+        while (read < write) {
+          const node = queue[read++];
+          const d = (xAt(node) - end.x) ** 2 + (zAt(node) - end.z) ** 2;
+          if (d < distance) { distance = d; closest = node; }
+          if (node === target) { closest = node; break; }
+          for (const offset of neighbors) {
+            const n = node + offset;
+            if (!valid[n] || parents[n] !== -1 || (avoid && traffic[n] && n !== target)) continue;
+            parents[n] = node; queue[write++] = n;
+          }
+        }
+        if (closest === target) break;
       }
       if (completeOnly && closest !== target) return [];
       const route = [];
@@ -7015,56 +7384,135 @@ function createMechCombat(game, menus, startPlaying, changeState) {
       }
       return points;
     }
-    function maneuver(start, desired, target) {
-      // Select a reachable firing position inside this unit's actual lane. In
-      // narrow aisles where a broad sidestep is impossible, take a forward or
-      // reverse step instead of leaving the unit motionless at the wall.
-      const first = nearest(start);
-      if (first < 0) return [];
-      parents.fill(-1);
-      parents[first] = first; queue[0] = first;
-      let read = 0, write = 1, best = first, bestScore = -Infinity;
-      const toX = desired.x - start.x, toZ = desired.z - start.z;
-      const preferred = Math.max(0.01, Math.hypot(toX, toZ));
-      while (read < write) {
-        const node = queue[read++];
-        const x = xAt(node), z = zAt(node);
-        const dx = x - start.x, dz = z - start.z;
-        const travel = Math.hypot(dx, dz);
-        if (travel > 7.6) continue;
-        if (travel >= 2.3 && Math.hypot(x - target.x, z - target.z) >= 4.2) {
-          const progress = (dx * toX + dz * toZ) / preferred;
-          const miss = Math.hypot(x - desired.x, z - desired.z);
-          const score = progress - 0.72 * miss - 0.75 * Math.abs(travel - 5.2);
-          if (score > bestScore) { bestScore = score; best = node; }
-        }
-        for (const n of [node - w, node + w, node - 1, node + 1]) {
-          if (!valid[n] || parents[n] !== -1) continue;
-          parents[n] = node; queue[write++] = n;
-        }
-      }
-      return path(start, makeVector(xAt(best), start.y, zAt(best)));
+    function clearMuzzle(x, y, z, fx, fz, offset, from, to) {
+      postMuzzle.set(x + fz * offset.x + fx * offset.z, y + offset.y, z - fx * offset.x + fz * offset.z);
+      return game.physics.lineOfSight(from, postMuzzle) && game.physics.lineOfSight(postMuzzle, to);
     }
-    return { path, maneuver };
+
+    function post(unit) {
+      const target = unit.lastContact;
+      const rank = enemies.reduce((n, other) => n + (other.alive && other.id < unit.id ? 1 : 0), 0);
+      const range = ranges[rank], minimum = rank < 2 ? 8.5 : rank === 2 ? 13 : 20;
+      const toX = minX + w * cell * 0.5 - target.x, toZ = minZ + h * cell * 0.5 - target.z;
+      const fromCenter = Math.hypot(toX, toZ);
+      const bearing = fromCenter > 7 ? Math.atan2(toZ, toX) + sectors[unit.id] :
+        Math.atan2(unit.home.z - target.z, unit.home.x - target.x);
+      const maneuvering = unit.seesPlayer || unit.pos.distanceToSquared(unit.goal) < 25;
+      const side = maneuvering ? unit.flank * (elapsed - unit.hitTime < 1.3 ? 5.4 : 3.9) : 0;
+      const aimX = target.x + Math.cos(bearing) * range - Math.sin(bearing) * side;
+      const aimZ = target.z + Math.sin(bearing) * range + Math.cos(bearing) * side;
+      contactEye.copy(target); contactEye.y += 1.62;
+      let best = null, bestCost = Infinity;
+      for (const point of posts) {
+        const d = Math.hypot(point.x - target.x, point.z - target.z);
+        if (d < minimum || d > 38.5) continue;
+        const travel = Math.hypot(point.x - unit.pos.x, point.z - unit.pos.z);
+        let cost = Math.hypot(point.x - aimX, point.z - aimZ) + 0.85 * Math.abs(d - range) + 0.10 * travel;
+        if (maneuvering) cost += 3.4 * Math.max(0, 3.0 - travel);
+        if (cost >= bestCost) continue;
+        for (const other of enemies) {
+          if (!other.alive || other === unit) continue;
+          const goalGap = Math.hypot(point.x - other.goal.x, point.z - other.goal.z);
+          const bodyGap = Math.hypot(point.x - other.pos.x, point.z - other.pos.z);
+          cost += 3.1 * Math.max(0, 7.5 - goalGap) + 2.3 * Math.max(0, 6.0 - bodyGap);
+        }
+        if (cost >= bestCost) continue;
+        postEye.set(point.x, unit.pos.y + dimensions.senseHeight, point.z);
+        const fx = (target.x - point.x) / d, fz = (target.z - point.z) / d;
+        if (!game.physics.lineOfSight(postEye, contactEye) || !clearMuzzle(point.x, unit.pos.y, point.z,
+          fx, fz, unit.profile.muzzleOffset, postEye, contactEye)) cost += rank < 3 || unit.seesPlayer ? 25 : 9;
+        if (cost < bestCost) { best = point; bestCost = cost; }
+      }
+      if (!best) return [];
+      destination.set(best.x, unit.pos.y, best.z);
+      return path(unit.pos, destination, false, unit);
+    }
+    // Sample the connected grid once. Opening contacts need a clear view of
+    // the entrance. The six other regions stage their units behind the stacks.
+    const near = [], far = [], regions = Array.from({ length: 6 }, () => []);
+    const start = game.player.pos;
+    const openingMount = makeVector();
+    const openers = enemies.slice(0, 2).map(unit => {
+      // These roots are still at the origin. Read the actual gun and shoulder
+      // in the ready pose used by resetUnit, including each kit's attachments.
+      poseMech(unit.root, unit.bones, neutralPose);
+      const shoulder = unit.bones.armR.getWorldPosition(makeVector());
+      shoulder.x *= 0.5; shoulder.z *= 0.5;
+      return { shoulder, muzzle: unit.warning.getWorldPosition(makeVector()) };
+    });
+    for (const point of posts) {
+      const { x, z } = point, dx = x - start.x, dz = z - start.z;
+      const distance = Math.hypot(dx, dz);
+      if (distance < 10) continue;
+      const y = game.physics.groundHeight(x, z, 0.4);
+      if (y < -0.5) continue;
+      const spawn = { x, y, z, distance };
+      postEye.set(x, y + dimensions.senseHeight, z);
+      if (game.physics.lineOfSight(postEye, game.player.eye)) {
+        if (distance > 26) continue;
+        const fx = -dx / distance, fz = -dz / distance;
+        for (let id = 0; id < 2; id++) {
+          if (id === 0 ? distance > 16 : distance < 16) continue;
+          const { shoulder, muzzle } = openers[id];
+          openingMount.set(x + fz * shoulder.x + fx * shoulder.z, y + shoulder.y,
+            z - fx * shoulder.x + fz * shoulder.z);
+          if (clearMuzzle(x, y, z, fx, fz, muzzle, openingMount, game.player.eye)) {
+            (id === 0 ? near : far).push(spawn);
+          }
+        }
+      } else if (distance >= 20) {
+        let region;
+        if (z >= 11) region = x < -3 ? 0 : 1;
+        else if (z <= -9) region = x < -3 ? 2 : 3;
+        else region = x >= 12 ? 4 : 5;
+        regions[region].push(spawn);
+      }
+    }
+    // Keep a deployment sequence independent of effects, frame timing and
+    // the upstream game's fixed default seed. An explicit seed replays it.
+    const explicitSeed = Number(game.params.seed);
+    let deploySeed = game.params.seed != null && Number.isFinite(explicitSeed)
+      ? explicitSeed >>> 0 : Math.floor(Math.random() * 4294967296);
+    function shuffle(items) {
+      const copy = items.slice();
+      for (let i = copy.length - 1; i > 0; i--) {
+        deploySeed = (Math.imul(deploySeed, 1664525) + 1013904223) >>> 0;
+        const j = Math.floor((deploySeed / 4294967296) * (i + 1));
+        [copy[i], copy[j]] = [copy[j], copy[i]];
+      }
+      return copy;
+    }
+    return { path, post, near, far, regions, shuffle };
   }
 
-  function placement(seed, used) {
-    for (let radius = 0; radius <= 10; radius++) {
-      const samples = radius ? 24 : 1;
-      for (let i = 0; i < samples; i++) {
-        const angle = 2 * Math.PI * i / samples;
-        const x = seed[0] + radius * Math.cos(angle), z = seed[1] + radius * Math.sin(angle);
-        if (!fits(x, z) || used.some(p => Math.hypot(x - p.x, z - p.z) < 3.8)) continue;
-        const p = makeVector(x, game.physics.groundHeight(x, z, 0.4), z);
-        if (lanes.path(game.player.pos, p, true).length) return p;
+  function placement() {
+    const { near, far, regions, shuffle } = lanes;
+    const pools = [near, far, ...shuffle(regions)].map(shuffle);
+    const chosen = [], start = game.player.pos;
+    const minDot = Math.cos(27 * Math.PI / 180), maxDot = Math.cos(8 * Math.PI / 180);
+    function choose(index) {
+      if (index === pools.length) return true;
+      for (const p of pools[index]) {
+        if (chosen.some(q => (q.x - p.x) ** 2 + (q.z - p.z) ** 2 < 8 ** 2)) continue;
+        if (index === 1) {
+          const first = chosen[0];
+          const dot = ((first.x - start.x) * (p.x - start.x) + (first.z - start.z) * (p.z - start.z))
+            / (first.distance * p.distance);
+          if (dot < minDot || dot > maxDot) continue;
+        }
+        chosen.push(p);
+        if (choose(index + 1)) return true;
+        chosen.pop();
       }
+      return false;
     }
-    throw new Error('No walkable mech entrance near ' + seed);
+    if (!pools.every(pool => pool.length) || !choose(0)) throw new Error('No connected deployment fits the port');
+    return chosen.map(p => makeVector(p.x, p.y, p.z));
   }
 
   function launch() {
     prepare();
-    preview.visible = false;
+    if (preview) preview.visible = false;
     state.active = true;
     state.phase = 'playing';
     state.reason = null;
@@ -7089,16 +7537,12 @@ function createMechCombat(game, menus, startPlaying, changeState) {
     game.hud.setMarkers([]);
     game.hud.setPrompt(null);
     lanes ??= createLanes();
-    // Both entrances and the central lanes must connect at a heavy mech's full
-    // width. The northern pockets behind the warehouse fit only the player.
-    const seeds = [[-22.85, 7.2], [-14.65, 4.85], [-6, 17], [12, 16],
-      [18.75, 9.75], [18.75, 18.75], [4.75, 25.25], [-14.75, 25.25]];
-    const used = [];
-    enemies.forEach((unit, i) => { const p = placement(seeds[i], used); used.push(p); resetUnit(unit, p); });
+    const spawns = placement();
+    enemies.forEach((unit, i) => resetUnit(unit, spawns[i]));
     const first = enemies[0];
     const p = game.player;
     p.yaw = Math.atan2(p.pos.z - first.pos.z, first.pos.x - p.pos.x) - Math.PI / 2;
-    p.pitch = Math.atan2(first.pos.y + 2.85 - p.eye.y, Math.hypot(first.pos.x - p.pos.x, first.pos.z - p.pos.z));
+    p.pitch = Math.atan2(first.pos.y + 2.85 * dimensions.scale - p.eye.y, Math.hypot(first.pos.x - p.pos.x, first.pos.z - p.pos.z));
     game.audio.setIntensity?.(0.6);
     game.hud.radio('装甲编队正逼近四号泊位。注意炮口预警，移动时利用掩体。', 3.0);
     restart.textContent = '重新围歼';
@@ -7149,14 +7593,17 @@ function createMechCombat(game, menus, startPlaying, changeState) {
     unit.warning.visible = false;
     unit.tag.hidden = true;
     state.kills++;
+    game.weapon.reserve += rules.killAmmo;
     const remaining = enemies.filter(other => other.alive);
     if (remaining.length === 1) {
       const last = remaining[0].pos;
       const zone = last.z < -8 ? '北侧仓库' : last.x > 17 ? '东侧码头' : last.z > 14 ? '南侧堆场' : '中央堆场';
       game.hud.radio('还剩一架，最后目击位置：' + zone + '。', 3.8);
+    } else if (remaining.length > 1) {
+      game.hud.radio('目标击毁，补给 ' + rules.killAmmo + ' 发备用弹。', 1.8);
     }
-    const center = unit.pos.clone(); center.y += 2.5;
-    game.fx.explosion?.(center, 1.05);
+    const center = unit.pos.clone(); center.y += 2.5 * dimensions.scale;
+    game.fx.explosion?.(center, 1.05 * dimensions.scale);
     game.events.emit('enemy:killed', { enemy: unit, pos: center, type: 'mech' });
     return true;
   }
@@ -7198,7 +7645,7 @@ function createMechCombat(game, menus, startPlaying, changeState) {
     const distance = hit ? player.pos.distanceTo(muzzle) : wall ? wall.dist : 70;
     endpoint.copy(muzzle).addScaledVector(direction, distance);
     game.fx.tracer?.(muzzle, endpoint, { color: 0xff8239, width: 0.045, speed: 175 });
-    game.fx.muzzleFlash?.(muzzle, direction, { scale: 1.35 });
+    game.fx.muzzleFlash?.(muzzle, direction, { scale: 1.35 * dimensions.scale });
     game.render.lightPool?.flash(muzzle, 0xff9b54, 28, 8, 0.08);
     game.events.emit('enemy:fire', { enemy: unit, pos: muzzle, dir: direction, type: 'hound' });
   }
@@ -7230,7 +7677,7 @@ function createMechCombat(game, menus, startPlaying, changeState) {
     unit.sense -= dt;
     if (unit.sense > 0) return;
     unit.sense = 0.07 + (unit.id % 3) * 0.008;
-    chest.copy(unit.pos); chest.y += 2.9;
+    chest.copy(unit.pos); chest.y += dimensions.senseHeight;
     unit.distance = chest.distanceTo(game.player.eye);
     const previouslyVisible = unit.seesPlayer;
     unit.seesPlayer = unit.distance < 57 && game.physics.lineOfSight(chest, game.player.eye);
@@ -7239,13 +7686,14 @@ function createMechCombat(game, menus, startPlaying, changeState) {
       radioContact.copy(game.player.pos); radioTime = elapsed;
       if (!previouslyVisible) {
         unit.cooldown = Math.min(unit.cooldown, 0.17 + (unit.id % 3) * 0.055);
-        unit.repath = 0;
+        if (unit.pos.distanceToSquared(unit.goal) < 25) unit.repath = 0;
       }
     } else {
-      if (previouslyVisible) unit.repath = 0;
+      // Crossing the edge of a sightline must not repeatedly reverse a trip
+      // down a longer route to the unit's already reserved post.
       // Other units can share an observed position. Behind solid cover they
       // search that last report, never a continuously sampled hidden player.
-      if (radioTime > unit.contactTime + 0.55 && elapsed - radioTime < 4) {
+      if (elapsed >= 0.7 * unit.id && radioTime > unit.contactTime + 0.55 && elapsed - radioTime < 4) {
         remember(unit, radioContact, radioTime);
       } else if (elapsed - unit.contactTime > 13) unit.spotted = false;
     }
@@ -7262,64 +7710,39 @@ function createMechCombat(game, menus, startPlaying, changeState) {
   });
 
   function patrolGoal(unit) {
-    const center = unit.spotted ? unit.lastContact : unit.home;
     for (let i = 0; i < 10; i++) {
-      const p = game.physics.nav.randomPoint(center, 7);
-      if (fits(p.x, p.z) && p.distanceToSquared(unit.pos) > 3) return p;
+      const p = game.physics.nav.randomPoint(unit.home, 6);
+      if (fits(p.x, p.z) && p.distanceToSquared(unit.pos) > 5 &&
+        !enemies.some(other => other !== unit && other.alive && other.goal.distanceToSquared(p) < 20)) return p;
     }
-    return center;
+    return unit.home;
   }
 
   function chooseRoute(unit) {
-    if (unit.seesPlayer) {
-      const target = unit.lastContact;
-      let dx = target.x - unit.pos.x, dz = target.z - unit.pos.z;
-      const dist = Math.max(0.01, Math.hypot(dx, dz));
-      dx /= dist; dz /= dist;
-      const range = 6.2 + (unit.id % 3) * 2;
-      const push = Math.max(-4, Math.min(5.5, (dist - range) * 0.92));
-      const side = unit.flank * (elapsed - unit.hitTime < 1.3 ? 5.6 : 3.8);
-      unit.goal.set(unit.pos.x + dx * push - dz * side, unit.pos.y, unit.pos.z + dz * push + dx * side);
-      unit.path = lanes.maneuver(unit.pos, unit.goal, target);
-      unit.flank *= -1;
-      unit.repath = 1.95 + game.rng() * 0.7;
+    if (unit.spotted) {
+      const atPost = unit.pos.distanceToSquared(unit.goal) < 25;
+      unit.path = lanes.post(unit);
+      if (unit.seesPlayer || atPost) unit.flank *= -1;
+      unit.repath = (unit.seesPlayer ? 2.5 : 3.8) + game.rng() * 0.75;
     } else {
-      const investigate = unit.spotted && elapsed >= unit.searchUntil &&
-        unit.pos.distanceToSquared(unit.lastContact) > 3.2 ** 2;
-      if (investigate) {
-        unit.goal.copy(unit.lastContact);
-        // Offset approaches so the squad does not queue at a single doorway.
-        if (unit.id % 3) {
-          unit.goal.x += unit.flank * 2.7;
-          unit.goal.z += (unit.id % 3 - 1) * 2.7;
-        }
-        unit.path = lanes.path(unit.pos, unit.goal);
-        const end = unit.path[unit.path.length - 1];
-        if (!end || (end.distanceToSquared(unit.goal) > 3.2 ** 2 && end.distanceToSquared(unit.pos) < 2.2 ** 2)) {
-          // A player can slip into narrower gaps. Search neighboring clear
-          // lanes for a sightline instead of repathing to the same dead end.
-          unit.searchUntil = elapsed + 4 + game.rng() * 2;
-        }
-      }
-      if (!investigate || elapsed < unit.searchUntil) {
-        unit.goal.copy(patrolGoal(unit));
-        unit.path = lanes.maneuver(unit.pos, unit.goal, unit.lastContact);
-      }
-      unit.repath = unit.spotted ? 1.5 + game.rng() * 0.5 : 2.8;
+      unit.path = lanes.path(unit.pos, patrolGoal(unit), false, unit);
+      unit.repath = 3.0 + game.rng() * 1.2;
     }
+    const end = unit.path[unit.path.length - 1];
+    unit.goal.copy(end || unit.pos);
     unit.waypoint = 0;
   }
 
   function walk(unit, dt) {
     unit.repath -= dt;
-    if (unit.repath <= 0 || !unit.path.length) chooseRoute(unit);
+    if (unit.repath <= 0) chooseRoute(unit);
     // At right-angle corners in the narrow pursuit lanes, reach the lane
     // center before turning. A wide arrival radius clips the inside wall.
-    const arrival = unit.seesPlayer ? 0.38 : 0.10;
+    const arrival = 0.10;
     while (unit.waypoint < unit.path.length &&
       unit.pos.distanceToSquared(unit.path[unit.waypoint]) < arrival * arrival) unit.waypoint++;
     const step = unit.path[unit.waypoint];
-    if (!step) { unit.repath = 0; return 0; }
+    if (!step) return 0;
     velocity.subVectors(step, unit.pos); velocity.y = 0;
     if (velocity.lengthSq() < 0.001) return 0;
     const dodging = elapsed - unit.hitTime < 1.0;
@@ -7328,15 +7751,15 @@ function createMechCombat(game, menus, startPlaying, changeState) {
     const routeX = velocity.x, routeZ = velocity.z;
     for (const neighbor of enemies) {
       if (neighbor === unit || !neighbor.alive) continue;
-      // Give one unit right of way when several funnel into a narrow lane.
-      // Mutual sidestepping otherwise pins the entire queue against the walls.
-      if (!unit.seesPlayer && !neighbor.seesPlayer && unit.id < neighbor.id) continue;
       const dx = unit.pos.x - neighbor.pos.x, dz = unit.pos.z - neighbor.pos.z;
       const gap = Math.hypot(dx, dz);
-      if (gap > 0.01 && gap < 2.8) {
-        const force = (2.8 - gap) * 1.4 / gap;
-        velocity.x += dx * force;
-        velocity.z += dz * force;
+      if (gap > 0.01 && gap < 3.5) {
+        const closing = -(velocity.x * dx + velocity.z * dz) / gap;
+        const allowed = Math.max(0, (gap - 2.2) * 1.8);
+        if (closing > allowed) {
+          const brake = (closing - allowed) / gap;
+          velocity.x += dx * brake; velocity.z += dz * brake;
+        }
       }
     }
     nextPoint.copy(unit.pos).addScaledVector(velocity, dt);
@@ -7348,7 +7771,7 @@ function createMechCombat(game, menus, startPlaying, changeState) {
     if (!unit.seesPlayer) turn(unit, Math.atan2(velocity.x, velocity.z), dt);
     velocity.y = -2;
     const oldX = unit.pos.x, oldZ = unit.pos.z;
-    game.physics.moveCapsule(unit.pos, velocity, dt, 1.1, 4.55, true);
+    game.physics.moveCapsule(unit.pos, velocity, dt, dimensions.radius, dimensions.height, true);
     const moved = Math.hypot(unit.pos.x - oldX, unit.pos.z - oldZ);
     unit.step += moved * 2.8;
     unit.stallCheck -= dt;
@@ -7414,7 +7837,7 @@ function createMechCombat(game, menus, startPlaying, changeState) {
       if (unit.root.visible) {
         unit.wreckAge += dt;
         unit.root.rotation.z = Math.min(1.43, unit.wreckAge * 1.9);
-        unit.root.position.y = unit.home.y - Math.min(1.1, unit.wreckAge * 0.9);
+        unit.root.position.y = unit.home.y - Math.min(1.1, unit.wreckAge * 0.9) * dimensions.scale;
         if (unit.wreckAge > 4) unit.root.visible = false;
       }
       return;
@@ -7466,6 +7889,7 @@ function createMechCombat(game, menus, startPlaying, changeState) {
     onscreen.length = 0;
     const width = hud.clientWidth, height = hud.clientHeight;
     for (const unit of enemies) {
+      const { tagHeight, upperWidthRatio } = unit.profile;
       screen.copy(unit.pos); screen.y += tagHeight;
       screen.project(game.camera);
       const visible = unit.alive && unit.seesPlayer && unit.distance <= 39 &&
@@ -7563,6 +7987,7 @@ function createMechCombat(game, menus, startPlaying, changeState) {
 
   game.events.on('game:state', ({state: phase}) => {
     if (preview && phase !== 'title') preview.visible = false;
+    if (phase !== 'title' && game.camera.view?.enabled) game.camera.clearViewOffset();
     if (state.active && phase === 'paused') state.phase = 'paused';
     if (state.active && phase === 'playing') state.phase = 'playing';
   });
