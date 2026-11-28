@@ -77,17 +77,85 @@ function createMechCombat(game, menus, startPlaying, changeState) {
   let prepared = false;
   let titleTime = 0;
   let titleFade = 0;
-  let preview, prefab, shadowTemplate, lanes;
-  let hudTimer = 0;
+  let preview, previewRig, prefab, shadowTemplate, lanes, tagHeight, upperWidthRatio;
+  let hudTimer = 0, nextFocusCheck = 0, focusedUnit = null;
+  const onscreen = [];
   const radioContact = makeVector();
   let radioTime = -Infinity;
-  const bodyPivotY = meshData.parts.find(part => part.name === 'body').pivot[1];
+  const bind = Object.fromEntries(meshData.parts.map(part => [part.name, makeVector(...part.pivot)]));
+  const hip = bind.legL.clone().lerp(bind.legR, 0.5);
+  const neutralPose = { stride: 0, amplitude: 0, forward: 0, side: 0, turn: 0, fire: 0, pitch: 0, gunYaw: 0, look: 0 };
+  const titlePose = { ...neutralPose, fire: 0.78, pitch: -0.10, gunYaw: 0.075 };
+  const torsoEuler = new T.Euler(0, 0, 0, 'YXZ'), torsoRotation = new T.Quaternion();
+  const weightShift = makeVector(), soleMatrix = new T.Matrix4(), soles = {};
+  const upperParts = ['body', 'armL', 'armR', 'head'];
   const ray = new T.Raycaster();
   const aim = makeVector(), chest = makeVector(), muzzle = makeVector(), screen = makeVector();
+  const focusOrigin = makeVector(), focusDirection = makeVector(), weaponMount = makeVector();
   const velocity = makeVector(), endpoint = makeVector(), direction = makeVector(), nextPoint = makeVector();
 
   function buildModel() {
     return createMechModel(T, meshData);
+  }
+
+  function collectRig(root) {
+    const bones = Object.fromEntries(root.children.map(group => [group.name, group]));
+    for (const side of ['L', 'R']) bones['knee' + side] = root.getObjectByName('knee' + side);
+    return bones;
+  }
+
+  function measureSole(knee) {
+    const geometry = knee.children.find(child => child.isMesh).geometry;
+    const p = geometry.attributes.position, y = geometry.boundingBox.min.y;
+    const bounds = { y, minX: Infinity, maxX: -Infinity, minZ: Infinity, maxZ: -Infinity };
+    for (let i = 0; i < p.count; i++) {
+      if (p.getY(i) > y + 0.025) continue;
+      const x = p.getX(i), z = p.getZ(i);
+      bounds.minX = Math.min(bounds.minX, x); bounds.maxX = Math.max(bounds.maxX, x);
+      bounds.minZ = Math.min(bounds.minZ, z); bounds.maxZ = Math.max(bounds.maxZ, z);
+    }
+    return bounds;
+  }
+
+  function plantFoot(leg, knee, sole, bindY, lift) {
+    leg.position.y = bindY;
+    leg.updateMatrix(); knee.updateMatrix();
+    const m = soleMatrix.multiplyMatrices(leg.matrix, knee.matrix).elements;
+    const low = m[13] + m[5] * sole.y + Math.min(m[1] * sole.minX, m[1] * sole.maxX)
+      + Math.min(m[9] * sole.minZ, m[9] * sole.maxZ);
+    leg.position.y += lift - low;
+  }
+
+  function poseMech(root, bones, pose) {
+    const swing = Math.sin(pose.stride), transfer = Math.cos(pose.stride) * pose.amplitude;
+    const advance = swing * pose.forward, sideStep = swing * pose.side;
+    const tilt = 0.062 + 0.035 * pose.forward + 0.015 * pose.fire;
+    const twist = -0.075 - 0.11 * pose.turn + 0.045 * advance;
+    const roll = -0.018 - 0.040 * pose.side - 0.022 * transfer;
+    torsoRotation.setFromEuler(torsoEuler.set(tilt, twist, roll, 'YXZ'));
+    weightShift.set(0.026 + 0.030 * transfer, -0.026 - 0.020 * Math.abs(transfer), 0.025);
+    // The exported upper groups are siblings. Rotate their shoulder and neck
+    // sockets around the same hip pivot to keep the armor assembled as it turns.
+    for (const name of upperParts) {
+      bones[name].position.copy(bind[name]).sub(hip).applyQuaternion(torsoRotation).add(hip).add(weightShift);
+    }
+    bones.body.quaternion.copy(torsoRotation);
+    bones.head.rotation.set(0.06 + pose.pitch * pose.fire * 0.35 - tilt * 0.5,
+      0.08 + pose.look + 0.20 * pose.turn - 0.027 * advance, 0.015 - roll * 0.6, 'YXZ');
+    bones.armL.rotation.set(-0.15 - 0.13 * advance, -0.09 + 0.032 * sideStep, -0.09, 'YXZ');
+    const gunPitch = -0.23 + 0.055 * advance;
+    bones.armR.rotation.set(gunPitch + (pose.pitch - gunPitch - tilt) * pose.fire,
+      -0.045 + (pose.gunYaw - twist + 0.045) * pose.fire, 0.055 - roll * pose.fire, 'YXZ');
+    bones.head.quaternion.premultiply(torsoRotation);
+    bones.armL.quaternion.premultiply(torsoRotation);
+    bones.armR.quaternion.premultiply(torsoRotation);
+    bones.legL.rotation.set(-0.115 + 0.25 * advance, -0.055, -0.028 + 0.19 * sideStep, 'YXZ');
+    bones.legR.rotation.set(-0.020 - 0.25 * advance, 0.055, 0.028 - 0.19 * sideStep, 'YXZ');
+    animateMechRig(root, pose);
+    const lift = 0.055 * pose.amplitude;
+    plantFoot(bones.legL, bones.kneeL, soles.L, bind.legL.y, lift * Math.max(0, -swing));
+    plantFoot(bones.legR, bones.kneeR, soles.R, bind.legR.y, lift * Math.max(0, swing));
+    root.updateMatrixWorld(true);
   }
 
   function attachShadow(root) {
@@ -117,7 +185,7 @@ function createMechCombat(game, menus, startPlaying, changeState) {
 
   function buildUnit(id) {
     const root = prefab.clone();
-    const bones = Object.fromEntries(root.children.map(mesh => [mesh.name, mesh]));
+    const bones = collectRig(root);
     const warning = new T.Mesh(new T.SphereGeometry(0.13, 7, 5),
       new T.MeshBasicMaterial({ color: 0xff5d20, toneMapped: false }));
     warning.name = 'charge light';
@@ -133,9 +201,9 @@ function createMechCombat(game, menus, startPlaying, changeState) {
       <span class="mc-enemy-readout"></span>`;
     labels.append(tag);
     const unit = {
-      id, name: callsign, type: 'mech', root, pos: root.position, bones, warning, hp: 0, armor: 0,
+      id, name: callsign, type: 'mech', root, pos: root.position, bones, pose: { ...neutralPose }, warning, hp: 0, armor: 0,
       alive: false, mode: 'patrol', home: makeVector(), goal: makeVector(), aimPoint: makeVector(), lastContact: makeVector(),
-      tag, hpBar: tag.querySelector('.hp i'), armorBar: tag.querySelector('.armor i'),
+      tag, marker: {}, hpBar: tag.querySelector('.hp i'), armorBar: tag.querySelector('.armor i'),
       readout: tag.querySelector('.mc-enemy-readout'), status: tag.querySelector('.mc-enemy-status'),
       path: [], waypoint: 0, repath: 0, step: 0, cooldown: 0, windup: 0, burst: 0, shotGap: 0,
       spotted: false, seesPlayer: false, distance: 0, sense: 0, wreckAge: 0,
@@ -151,7 +219,12 @@ function createMechCombat(game, menus, startPlaying, changeState) {
   function prepare() {
     if (prepared) return;
     prefab = buildModel();
+    const bounds = new T.Box3().setFromObject(prefab);
+    tagHeight = bounds.max.y + 0.14;
+    upperWidthRatio = 0.45 * (bounds.max.x - bounds.min.x) / (tagHeight * 0.52);
+    for (const side of ['L', 'R']) soles[side] = measureSole(prefab.getObjectByName('knee' + side));
     preview = prefab.clone();
+    previewRig = collectRig(preview);
     preview.name = 'Breakwater title preview';
     attachShadow(preview);
     game.scene.add(preview);
@@ -165,12 +238,23 @@ function createMechCombat(game, menus, startPlaying, changeState) {
     titleTime += dt;
     titleFade = Math.max(0, titleFade - dt * 2);
     preview.position.set(-23.3, 0, 6);
-    preview.rotation.y = -2.13 + Math.sin(titleTime * 0.20) * 0.035;
-    preview.getObjectByName('head').rotation.y = Math.sin(titleTime * 0.41) * 0.10;
+    preview.rotation.y = -1.76 + Math.sin(titleTime * 0.20) * 0.035;
+    titlePose.look = -0.12 + Math.sin(titleTime * 0.41) * 0.055;
+    poseMech(preview, previewRig, titlePose);
     const c = game.camera;
-    c.position.set(-30.6, 1.65 + Math.sin(titleTime * 0.18) * 0.06, 7.5);
-    c.lookAt(-21, 2.1, 2.35);
-    if (!game.params.fov && c.fov !== 55) { c.fov = 55; c.updateProjectionMatrix(); }
+    const aspect = Math.max(0.35, c.aspect);
+    const portrait = T.MathUtils.clamp((1.35 - aspect) / 0.45, 0, 1);
+    const fitDistance = 7.45 * Math.max(1, 1.14 / aspect);
+    const distance = Math.min(11.75, fitDistance), back = distance - 7.45;
+    // Keep the camera inside the entrance and widen the title lens once the
+    // portrait window reaches the limit of that clear camera track.
+    const lens = 2 * Math.atan(Math.tan(55 * Math.PI / 360) * fitDistance / distance) * 180 / Math.PI;
+    if (!game.params.fov && Math.abs(c.fov - lens) > 0.001) { c.fov = lens; c.updateProjectionMatrix(); }
+    c.position.set(-30.6 - 0.98 * back, 1.65 + Math.sin(titleTime * 0.18) * 0.06, 7.5 + 0.20 * back);
+    const offset = 0.48 * aspect * distance * Math.tan(c.fov * Math.PI / 360);
+    c.lookAt(T.MathUtils.lerp(-21, preview.position.x - 0.20 * offset, portrait),
+      T.MathUtils.lerp(2.1, 2.0, portrait),
+      T.MathUtils.lerp(2.35, preview.position.z - 0.98 * offset, portrait));
     game.render.post.fade = titleFade;
     return false;
   }
@@ -183,9 +267,6 @@ function createMechCombat(game, menus, startPlaying, changeState) {
     unit.lastContact.copy(pos);
     unit.stallCheck = 0.55;
     unit.root.rotation.set(0, Math.atan2(game.player.pos.x - pos.x, game.player.pos.z - pos.z), 0);
-    for (const bone of Object.values(unit.bones)) bone.rotation.set(0, 0, 0);
-    unit.bones.body.position.y = bodyPivotY;
-    animateMechRig(unit.root, { stride: 0, amplitude: 0, fire: 0 });
     Object.assign(unit, { hp: rules.enemyHP, armor: rules.enemyArmor, alive: true, mode: 'patrol',
       path: [], waypoint: 0, repath: 0, step: unit.id * 0.6,
       cooldown: 0.14 + (unit.id % 5) * 0.065, windup: 0, burst: 0, shotGap: 0, spotted: false,
@@ -195,9 +276,11 @@ function createMechCombat(game, menus, startPlaying, changeState) {
     unit.shadow.visible = true;
     unit.status.textContent = '';
     unit.tag.dataset.mode = 'patrol';
+    unit.tag.removeAttribute('data-detail');
     unit.warning.visible = false;
     unit.tag.hidden = true;
-    unit.root.updateMatrixWorld(true);
+    Object.assign(unit.pose, neutralPose, { stride: unit.step });
+    poseMech(unit.root, unit.bones, unit.pose);
     updateTagText(unit);
   }
 
@@ -329,6 +412,8 @@ function createMechCombat(game, menus, startPlaying, changeState) {
     elapsed = 0;
     radioTime = -Infinity;
     hudTimer = 0;
+    nextFocusCheck = 0;
+    focusedUnit = null;
     game.audio.resume?.();
     game.input.requestLock();
     startPlaying();
@@ -626,7 +711,14 @@ function createMechCombat(game, menus, startPlaying, changeState) {
       return;
     }
     unit.warning.getWorldPosition(muzzle);
-    const hitscanClear = () => game.physics.lineOfSight(muzzle, game.player.eye);
+    const hitscanClear = () => {
+      // Start inside the chassis. A barrel poking through a crate must not
+      // fire even when its tip has a clear line out on the opposite side.
+      unit.bones.armR.getWorldPosition(weaponMount);
+      weaponMount.x = (weaponMount.x + unit.pos.x) * 0.5;
+      weaponMount.z = (weaponMount.z + unit.pos.z) * 0.5;
+      return game.physics.lineOfSight(weaponMount, muzzle) && game.physics.lineOfSight(muzzle, game.player.eye);
+    };
     if (unit.mode === 'burst') {
       unit.shotGap -= dt;
       if (unit.shotGap > 0) return;
@@ -665,21 +757,31 @@ function createMechCombat(game, menus, startPlaying, changeState) {
       }
       return;
     }
+    const fromX = unit.pos.x, fromZ = unit.pos.z, fromYaw = unit.root.rotation.y;
     sense(unit, dt);
     unit.stepRate = walk(unit, dt);
     attack(unit, dt);
     unit.strideWeight += (Math.min(1, unit.stepRate / 2.35) - unit.strideWeight) * (1 - Math.exp(-12 * dt));
-    const stride = Math.sin(unit.step);
-    const motion = 0.38 * unit.strideWeight;
-    unit.bones.legL.rotation.x = stride * motion;
-    unit.bones.legR.rotation.x = -stride * motion;
-    unit.bones.armL.rotation.x = -stride * motion * 0.65;
+    const pose = unit.pose, yaw = unit.root.rotation.y;
+    const speedScale = 1 / Math.max(dt * 2.35, 0.001), blend = 1 - Math.exp(-9 * dt);
+    const dx = (unit.pos.x - fromX) * speedScale, dz = (unit.pos.z - fromZ) * speedScale;
+    const clamp = T.MathUtils.clamp;
+    pose.stride = unit.step;
+    pose.amplitude = unit.strideWeight;
+    pose.forward += (clamp(dx * Math.sin(yaw) + dz * Math.cos(yaw), -1, 1) - pose.forward) * blend;
+    pose.side += (clamp(dx * Math.cos(yaw) - dz * Math.sin(yaw), -1, 1) - pose.side) * blend;
+    pose.turn += (clamp((yaw - fromYaw) / Math.max(4.2 * dt, 0.001), -1, 1) - pose.turn) * blend;
     const aiming = unit.mode === 'charge' || unit.mode === 'burst';
-    const armPitch = aiming ? Math.atan2(unit.pos.y + 2.55 - unit.aimPoint.y, unit.distance) : 0.02 + stride * motion * 0.45;
-    unit.bones.armR.rotation.x += (armPitch - unit.bones.armR.rotation.x) * (1 - Math.exp(-11 * dt));
-    unit.bones.body.position.y = bodyPivotY + Math.abs(stride) * motion * 0.20;
-    animateMechRig(unit.root, { stride: unit.step, amplitude: unit.strideWeight, fire: aiming ? 1 : 0 });
-    unit.root.updateMatrixWorld(true);
+    pose.fire += ((aiming ? 1 : unit.seesPlayer ? 0.48 : 0) - pose.fire) * (1 - Math.exp(-13 * dt));
+    if (unit.seesPlayer) {
+      unit.warning.getWorldPosition(muzzle);
+      const target = aiming ? unit.aimPoint : game.player.eye;
+      const x = target.x - muzzle.x, z = target.z - muzzle.z;
+      const angle = Math.atan2(x, z) - yaw;
+      pose.gunYaw = clamp(Math.atan2(Math.sin(angle), Math.cos(angle)), -0.5, 0.5);
+      pose.pitch = clamp(Math.atan2(muzzle.y - target.y, Math.hypot(x, z)), -0.4, 0.45);
+    }
+    poseMech(unit.root, unit.bones, pose);
   }
 
   function renderHud() {
@@ -692,16 +794,52 @@ function createMechCombat(game, menus, startPlaying, changeState) {
     fields.time.parentElement.classList.toggle('urgent', state.timeLeft <= 30);
     fields.health.parentElement.classList.toggle('low', game.player.health <= 30);
     game.camera.updateMatrixWorld();
+    if (elapsed >= nextFocusCheck) {
+      nextFocusCheck = elapsed + 0.12;
+      game.camera.getWorldPosition(focusOrigin);
+      game.camera.getWorldDirection(focusDirection);
+      const wall = game.physics.raycast(focusOrigin, focusDirection, 39);
+      focusedUnit = raycast(focusOrigin, focusDirection, wall ? wall.dist : 39)?.enemy;
+    }
+    onscreen.length = 0;
+    const width = hud.clientWidth, height = hud.clientHeight;
     for (const unit of enemies) {
-      screen.copy(unit.pos); screen.y += 4.85;
+      screen.copy(unit.pos); screen.y += tagHeight;
       screen.project(game.camera);
       const visible = unit.alive && unit.seesPlayer && unit.distance <= 39 &&
         screen.z > -1 && screen.z < 1 && Math.abs(screen.x) <= 0.96 && Math.abs(screen.y) <= 0.94;
       unit.tag.hidden = !visible;
       if (visible) {
-        unit.tag.style.left = (screen.x * 50 + 50) + '%';
-        unit.tag.style.top = (50 - screen.y * 50) + '%';
+        const m = unit.marker;
+        m.x = (0.5 + screen.x * 0.5) * width;
+        m.top = (0.5 - screen.y * 0.5) * height;
+        m.depth = screen.z;
+        m.detail = unit === focusedUnit || elapsed - unit.hitTime < 1.25;
+        screen.copy(unit.pos); screen.y += tagHeight * 0.48;
+        screen.project(game.camera);
+        m.bottom = (0.5 - screen.y * 0.5) * height;
+        m.halfBody = Math.abs(m.bottom - m.top) * upperWidthRatio;
+        onscreen.push(unit);
       }
+    }
+    onscreen.sort((a, b) => a.marker.depth - b.marker.depth);
+    for (let i = 0; i < onscreen.length; i++) {
+      const unit = onscreen[i], m = unit.marker;
+      let anchorY = m.top;
+      const labelHalf = m.detail ? 44 : 34, labelHeight = m.detail ? 32 : 18;
+      for (let j = 0; j < i; j++) {
+        const near = onscreen[j], n = near.marker, dx = Math.abs(m.x - n.x);
+        const behindBody = dx < labelHalf + n.halfBody && anchorY - 5 > n.top && anchorY - 5 - labelHeight < n.bottom;
+        const overLabel = !near.tag.hidden && dx < labelHalf + (n.detail ? 44 : 34) &&
+          anchorY - 5 > n.labelTop && anchorY - 5 - labelHeight < n.labelBottom;
+        if (!behindBody && !overLabel) continue;
+        if (!m.detail) { unit.tag.hidden = true; break; }
+        anchorY = Math.min(anchorY, near.tag.hidden ? n.top : n.labelTop);
+      }
+      if (unit.tag.hidden) continue;
+      m.labelBottom = anchorY - 5; m.labelTop = m.labelBottom - labelHeight;
+      unit.tag.toggleAttribute('data-detail', m.detail);
+      unit.tag.style.left = m.x + 'px'; unit.tag.style.top = anchorY + 'px';
     }
   }
 

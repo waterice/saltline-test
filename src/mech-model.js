@@ -74,10 +74,10 @@ function makeMechFinish(THREE) {
   material.onBeforeCompile = shader => {
     shader.uniforms.mechWearMap = { value: surface };
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute vec3 mechFinish; varying vec3 vMechFinish; varying vec2 vMechWearUv;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvMechFinish=mechFinish; vMechWearUv=uv;');
+      .replace('#include <common>', '#include <common>\nattribute vec3 mechFinish; attribute float mechCavity; varying vec3 vMechFinish; varying vec2 vMechWearUv; varying float vMechCavity;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvMechFinish=mechFinish; vMechWearUv=uv; vMechCavity=mechCavity;');
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform sampler2D mechWearMap; varying vec3 vMechFinish; varying vec2 vMechWearUv;')
+      .replace('#include <common>', '#include <common>\nuniform sampler2D mechWearMap; varying vec3 vMechFinish; varying vec2 vMechWearUv; varying float vMechCavity;')
       .replace('#include <color_fragment>', `#include <color_fragment>
         vec3 mechWear=texture2D(mechWearMap,vMechWearUv).rgb;
         float mechChip=mechWear.r * (1.-step(.001,vMechFinish.z));
@@ -94,15 +94,18 @@ function makeMechFinish(THREE) {
         IncidentLight dockLight;
         dockLight.visible = true;
         dockLight.direction = normalize(mat3(viewMatrix)*vec3(-.84,.52,.28));
-        dockLight.color = vec3(3.88,4.14,4.29);
+        dockLight.color = vec3(3.88,4.14,4.29)*mix(.28,1.,vMechCavity);
         RE_Direct(dockLight,geometryPosition,geometryNormal,geometryViewDir,geometryClearcoatNormal,material,reflectedLight);
         dockLight.direction = normalize(mat3(viewMatrix)*vec3(.18,.72,-.70));
-        dockLight.color = vec3(1.48,1.29,1.1);
+        dockLight.color = vec3(1.48,1.29,1.1)*mix(.28,1.,vMechCavity);
         RE_Direct(dockLight,geometryPosition,geometryNormal,geometryViewDir,geometryClearcoatNormal,material,reflectedLight);`)
+      .replace('#include <aomap_fragment>', `#include <aomap_fragment>
+        reflectedLight.indirectDiffuse *= vMechCavity;
+        reflectedLight.indirectSpecular *= mix(.4,1.,vMechCavity);`)
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
         totalEmissiveRadiance += diffuseColor.rgb * (4.0*vMechFinish.z);`);
   };
-  material.customProgramCacheKey = () => 'saltline-foundry-pbr-v4';
+  material.customProgramCacheKey = () => 'saltline-hunter-pbr-v1';
   return material;
 }
 
@@ -135,13 +138,16 @@ function createMechModel(THREE, meshData) {
     const packed = decodeMechStream(part.p, Int16Array);
     const oct = decodeMechStream(part.n, Int8Array);
     const ids = decodeMechStream(part.c, Uint8Array);
+    const cavityBytes = part.a ? decodeMechStream(part.a, Uint8Array) : null;
     const positions = new Float32Array(packed.length);
     const quantizer = part.q || meshData.scale;
     const normals = new Float32Array(packed.length);
     const colors = new Float32Array(packed.length);
     const finishes = new Float32Array(packed.length);
     const uv = new Float32Array(ids.length * 2);
+    const cavities = new Float32Array(ids.length);
     for (let v = 0; v < ids.length; v++) {
+      cavities[v] = cavityBytes ? cavityBytes[v] / 255 : 1;
       const i = v * 3, j = v * 2;
       const x = positions[i] = packed[i] / quantizer;
       const y = positions[i + 1] = packed[i + 1] / quantizer;
@@ -169,6 +175,7 @@ function createMechModel(THREE, meshData) {
     geometry.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
     geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
     geometry.setAttribute('mechFinish', new THREE.BufferAttribute(finishes, 3));
+    geometry.setAttribute('mechCavity', new THREE.BufferAttribute(cavities, 1));
     geometry.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
     geometry.setIndex(new THREE.BufferAttribute(decodeMechStream(part.i, Uint16Array), 1));
     geometry.computeBoundingBox();
@@ -183,8 +190,11 @@ function createMechModel(THREE, meshData) {
   }
   const socket = new THREE.Object3D();
   socket.name = 'muzzleSocket';
-  socket.position.set(1.317, 2.562, .849).sub(new THREE.Vector3().fromArray(pivots.get('elbowR')));
-  groups.get('elbowR').add(socket);
+  // The weapon mount is exported with the mesh, so changing barrel length or
+  // elbow placement in Blender cannot leave shots floating behind the muzzle.
+  const mount = meshData.sockets?.muzzle || { parent: 'elbowR', position: [1.317, 2.562, .849] };
+  socket.position.fromArray(mount.position).sub(new THREE.Vector3().fromArray(pivots.get(mount.parent)));
+  groups.get(mount.parent).add(socket);
   mechPrefabCache.set(meshData, root);
   return root.clone();
 }
@@ -200,9 +210,13 @@ function animateMechRig(root, parameters) {
   const amplitude = Math.min(1, Math.max(0, parameters.amplitude || 0));
   const fire = Math.min(1, Math.max(0, parameters.fire || 0));
   const swing = Math.sin(phase);
-  joints.kneeL.rotation.x = .055 + amplitude * (.12 + .48 * Math.max(0, -swing));
-  joints.kneeR.rotation.x = .055 + amplitude * (.12 + .48 * Math.max(0, swing));
-  joints.elbowL.rotation.x = -.105 - amplitude * (.09 + .22 * Math.max(0, swing));
-  joints.elbowR.rotation.x = -.032 - amplitude * .075 * Math.max(0, -swing) - fire * .055;
-  joints.handL.rotation.z = .035 + amplitude * .035 * swing;
+  // Keep some tension in the stance. Knees lift only during the returning
+  // step, while the gun arm remains a stable firing platform.
+  joints.kneeL.rotation.x = .075 + amplitude * (.045 + .30 * Math.max(0, -swing));
+  joints.kneeR.rotation.x = .085 + amplitude * (.045 + .30 * Math.max(0, swing));
+  joints.elbowL.rotation.x = -.19 - amplitude * (.055 + .14 * Math.max(0, swing));
+  joints.elbowL.rotation.z = -.045;
+  joints.elbowR.rotation.x = -.055 - amplitude * .035 * Math.max(0, -swing) - fire * .04;
+  joints.handL.rotation.x = -.055;
+  joints.handL.rotation.z = .055 + amplitude * .018 * swing;
 }

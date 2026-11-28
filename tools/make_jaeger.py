@@ -6,7 +6,7 @@
 
 The script also runs with the official bpy wheel. The game frame is right +X,
 up +Y, nose +Z. Each exported part's vertices are local to its pivot.
-Edit the named rig meshes and their Principled surface finishes
+Edit the named rig meshes, the muzzleSocket attachment, and their Principled surface finishes
 before re-exporting. Mesh modifiers and object transforms are included.
 """
 
@@ -21,24 +21,26 @@ from pathlib import Path
 import bpy
 import bmesh
 from mathutils import Vector
+from mathutils.bvhtree import BVHTree
 
 
 # Physical coatings. Values are sRGB base color, roughness, metallic and emission intensity.
 FINISHES = {
     "iron": ("#22292c", .67, .62, 0), "gunmetal": ("#454b4b", .46, .72, 0),
-    "piston": ("#a3aba9", .26, .88, 0), "deep": ("#263945", .51, .49, 0),
-    "blue": ("#455960", .42, .47, 0), "edge": ("#63737a", .39, .59, 0),
-    "bone": ("#a8a99d", .56, .34, 0), "ivory": ("#cdc7ad", .54, .28, 0),
+    "piston": ("#a3aba9", .26, .88, 0), "deep": ("#304855", .51, .49, 0),
+    "blue": ("#546b77", .42, .47, 0), "edge": ("#829299", .39, .59, 0),
+    "bone": ("#afa99a", .56, .34, 0), "ivory": ("#cdc7ad", .54, .28, 0),
     "rust": ("#80533b", .67, .44, 0), "orange": ("#ad6437", .49, .31, 0),
     "heat": ("#ff7b32", .32, .24, 2.4), "core": ("#ffc066", .26, .18, 3.2),
     "visor": ("#7ee6df", .24, .20, 2.6), "rubber": ("#262829", .86, .05, 0),
     "brass": ("#93856a", .39, .68, 0), "glass": ("#203d49", .18, .67, 0),
-    "blue2": ("#536774", .47, .44, 0), "soot": ("#333a3c", .77, .39, 0),
+    "blue2": ("#69818d", .47, .44, 0), "soot": ("#333a3c", .77, .39, 0),
 }
 PALETTE = {name: values[0] for name, values in FINISHES.items()}
 PARENTS = {"elbowL": "armL", "elbowR": "armR", "kneeL": "legL", "kneeR": "legR", "handL": "elbowL"}
 PART_NAMES = ("body", "head", "armL", "armR", "legL", "legR", *PARENTS)
 ROOT = Path(__file__).resolve().parents[1]
+MUZZLE = (1.58, 2.757*1.05, 1.655)
 
 
 def linear(value):
@@ -202,13 +204,6 @@ def piston(part, start, end, r):
                                 (1, r * .66)], ["iron", "gunmetal", "edge", "piston"], sides=12)
 
 
-def hinge(part, x, y, z, width, radius):
-    spindle(part, (x - width / 2, y, z), (x + width / 2, y, z),
-            [(0, radius * .68), (.10, radius), (.23, radius), (.77, radius),
-             (.90, radius), (1, radius * .68)], ["piston", "deep", "iron", "deep", "piston"],
-            sides=18, cap="piston")
-
-
 def mirrored(outline, sign):
     return [(x * sign, y) for x, y in outline]
 
@@ -246,450 +241,590 @@ def conduit(part, start, control1, control2, end, radius, finish="rubber", clips
         rod(part, center - tangent * radius, center + tangent * radius, radius * 1.31, "gunmetal")
 
 
-def annulus(part, x, y, profile, colors, sides):
-    """Lathe a genuinely hollow flange around a forward-facing shaft."""
-    base = len(part.vertices)
-    for z, radius in profile:
-        for i in range(sides):
-            theta = 2*pi*i/sides
-            part.vertices.append((x + radius*cos(theta), y + radius*sin(theta), z))
-            part.bevels.append(0)
-    for row in range(len(profile)):
-        nxt = (row+1) % len(profile)
-        for i in range(sides):
-            j = (i+1) % sides
-            part.faces.append((base + row*sides+i, base + row*sides+j,
-                               base + nxt*sides+j, base + nxt*sides+i))
-            part.colors.append(colors[row])
+def cast(part, s, outline, depth, crown, finish='blue', edge='gunmetal'):
+    """Forged three-dimensional panel; the crest is positioned independently of its outline."""
+    rim=[(x*s,y,z) for x,y,z in outline]
+    center=Vector((crown[0]*s,crown[1],crown[2]))
+    n=len(rim)
+    collar=[(x,y,z-depth) for x,y,z in rim]
+    upper=[tuple(Vector(p)*.96+center*.04) for p in rim]
+    # A cast surface turns gently through the shoulder before reaching the central ridge.
+    curved = []
+    for fraction in (.29,.63,.84):
+        ring=[]
+        for x,y,z in upper:
+            dz=(center.z-z) * (1-(1-fraction)**1.35)
+            ring.append((x+(center.x-x)*fraction,y+(center.y-y)*fraction,z+dz))
+        curved.append(ring)
+    mid=[(x,y,z-.018) for x,y,z in rim]
+    base=len(part.vertices)
+    part.bevel=.65
+    part.shell([collar,mid,upper,*curved],[[edge]*n]+[[finish]*n for _ in range(4)],[edge,finish])
+    part.bevel=0
+    part.faces.pop();part.colors.pop()
+    apex=len(part.vertices);part.vertices.append(tuple(center));part.bevels.append(.20)
+    for i in range(n):
+        part.faces.append((base+5*n+i,base+5*n+(i+1)%n,apex));part.colors.append(finish)
 
 
-def turbine(body):
-    y = 3.16
-    spindle(body, (0,y,.362), (0,y,.55), [(0,.325),(.28,.373),(.47,.371),(.57,.33),(1,.315)],
-            ["iron","deep","gunmetal","rubber"], sides=48, cap="iron")
-    annulus(body, 0, y, [(.483,.363),(.503,.379),(.555,.373),(.579,.351),
-                         (.579,.307),(.563,.293),(.519,.293),(.49,.314)],
-            ["iron","blue","edge","gunmetal","piston","iron","gunmetal","deep"], 54)
-    for i in range(24):
-        a = i * 2*pi/24
-        outline = [(0.131, a+.032),(.167,a+.15),(.280,a+.19),(.285,a+.114),(.190,a+.035)]
-        ring = [(r*cos(t), y+r*sin(t)) for r,t in outline]
-        plate(body, ring, (.554,.570,.577), ["iron","piston","brass" if i%4==0 else "gunmetal"])
-    annulus(body, 0, y, [(.554,.29),(.560,.295),(.577,.296),(.580,.279),(.568,.275)],
-            ["rust","brass","edge","iron","gunmetal"], 54)
-    annulus(body, 0, y, [(.554,.148),(.568,.158),(.594,.156),(.602,.143),
-                         (.603,.126),(.596,.119),(.565,.119)],
-            ["deep","gunmetal","piston","brass","edge","iron","gunmetal"], 40)
-    spindle(body, (0,y,.55),(0,y,.603),[(0,.119),(.58,.12),(.83,.106),(1,.08)],
-            ["rust","heat","orange"], sides=36, cap="core")
-    for i in range(12):
-        a = (i+.5)*pi/6
-        x, yy = .329*cos(a), y+.329*sin(a)
-        fastener(body, x, yy, .579, .0165)
-        if i%2 == 0:
-            dx, dy = .244*cos(a), .244*sin(a)
-            spindle(body,(dx, y+dy,.554),(dx,y+dy,.581),[(0,.018),(1,.013)],
-                    ["rust"], sides=8, cap="heat")
-    for x in (-.039, .039):
-        rod(body, (x-.012,y-.093,.610),(x+.012,y+.093,.610),.007,"gunmetal")
+def arch(part, s, path, width, height, finish):
+    """Sagittal rails and blades with a rolled hexagonal cross section."""
+    rings=[]
+    for x,y,z,m in path:
+        rings.append([(s*(x+w*width*m),y+h*height*m,z)
+                      for w,h in [(-1,-.50),(-.60,-1),(.62,-1),(1,-.48),(1,.49),(.53,1),(-.58,1),(-1,.50)]])
+    part.bevel=.55
+    part.shell(rings,[[finish]*8 for _ in range(len(rings)-1)],['gunmetal',finish]);part.bevel=0
 
 
-def hull_details(body):
-    # Forward-canted neck guard and divided clavicle. Panel tiers cast real shadows.
-    for s in (-1, 1):
-        plate(body, mirrored([(.14,3.795),(.34,3.892),(.80,3.788),(.891,3.733),
-                              (.715,3.735),(.377,3.822),(.208,3.755)],s),
-              (.105,.346,.407), ["iron","gunmetal","blue2"])
-        plate(body, mirrored([(.316,3.654),(.722,3.697),(.829,3.626),(.734,3.527),
-                              (.439,3.479),(.387,3.545)],s), (.491,.526,.55),
-              ["rubber","deep","blue"])
-        plate(body, mirrored([(.47,3.663),(.70,3.688),(.733,3.674),(.482,3.633)],s),
-              (.539,.554,.556), ["deep","ivory","bone"])
+def thigh_joint(part, x, y, z, width, radius):
+    # The joint's outside terminates in an inset faceted axle, not a circular armor cover.
+    spindle(part,(x-width/2,y,z),(x+width/2,y,z),[(0,radius*.42),(.05,radius*.75),(.12,radius),(.20,radius),(.26,radius*.79),(.70,radius*.79),(.78,radius),(.88,radius),(.96,radius*.65),(1,radius*.46)],
+            ['iron','gunmetal','gunmetal','deep','iron','gunmetal','gunmetal','deep','iron'],sides=16,cap='gunmetal')
+
+
+class Skin:
+    """Lay pressings, embedded vents and markings on the actual curved casting."""
+
+    def __init__(self, part):
+        self.part=part
+        self.tree=BVHTree.FromPolygons(part.vertices,part.faces)
+
+    def depth(self, x, y):
+        hit=self.tree.ray_cast(Vector((x,y,3.4)),Vector((0,0,-1)),5)
+        return hit[0].z if hit[0] else None
+
+    def panel(self, outline, finish, *, gap=.010, lift=.015, seam='iron'):
+        cx=sum(x for x,y in outline)/len(outline);cy=sum(y for x,y in outline)/len(outline)
+        # Sample long plate edges to follow curvature; each radial fan face is independent.
+        points=[]
+        for (x,y),(xx,yy) in zip(outline,outline[1:]+outline[:1]):
+            count=max(1,int(((xx-x)**2+(yy-y)**2)**.5/.088))
+            points.extend([(x+(xx-x)*j/count,y+(yy-y)*j/count) for j in range(count)])
+        skin=[];face=[]
+        for x,y in points:
+            z=self.depth(x,y);dx,dy=cx-x,cy-y;length=max(.001,(dx*dx+dy*dy)**.5)
+            xx=x+dx*gap/length; yy=y+dy*gap/length; zz=self.depth(xx,yy)
+            if z is None or zz is None: return
+            skin.append((x,y,z+.004));face.append((xx,yy,zz+lift))
+        zc=self.depth(cx,cy)
+        if zc is None: return
+        lower=[(x,y,z-.012) for x,y,z in skin];n=len(skin);start=len(self.part.vertices)
+        self.part.shell([lower,skin,face],[[seam]*n,[seam]*n],[seam,finish]);self.part.faces.pop();self.part.colors.pop()
+        apex=len(self.part.vertices);self.part.vertices.append((cx,cy,zc+lift+.002));self.part.bevels.append(0)
+        for i in range(n):
+            self.part.faces.append((start+2*n+i,start+2*n+(i+1)%n,apex));self.part.colors.append(finish)
+
+    def ribbon(self, path, width, finish, *, lift=.013):
+        points=[]
+        for (x,y),(xx,yy) in zip(path,path[1:]):
+            dx,dy=xx-x,yy-y;length=(dx*dx+dy*dy)**.5
+            count=max(1,int(length/.024));nx,ny=-dy/length*width*.5,dx/length*width*.5
+            for i in range(count+1):
+                if points and i==0: continue
+                u,v=x+dx*i/count,y+dy*i/count
+                up,down=self.depth(u+nx,v+ny),self.depth(u-nx,v-ny)
+                if up is None or down is None: return
+                points.append([(u+nx,v+ny,up+lift-.003),(u-nx,v-ny,down+lift-.003),
+                               (u-nx,v-ny,down+lift),(u+nx,v+ny,up+lift)])
+        self.part.shell(points,[[finish]*4 for _ in range(len(points)-1)],[finish,finish])
+
+
+def hull_facets(part):
+    p=Skin(part)
+    front=[[(.126,3.826),(.331,3.968),(.631,3.959),(.490,3.834),(.253,3.700),(.160,3.728)],
+           [(.325,3.705),(.618,3.857),(.862,3.884),(.820,3.770),(.630,3.630),(.425,3.559)],
+           [(.178,3.640),(.294,3.703),(.369,3.598),(.339,3.485),(.220,3.390),(.162,3.403)],
+           [(.407,3.531),(.665,3.677),(.723,3.663),(.644,3.552),(.459,3.432),(.371,3.428)]]
+    for s in (-1,1):
+        for outline,finish in zip(front,['deep','blue2','blue','gunmetal']):
+            p.panel(mirrored(outline,s),finish,gap=.011,lift=.038)
+        # Deep asymmetric clavicular intakes, and real metal vanes standing proud of their recesses.
+        duct=[(.302,3.848),(.437,3.925),(.534,3.933),(.429,3.846),(.321,3.787)]
+        p.panel(mirrored(duct,s),'iron',gap=.012,lift=.058)
         for i in range(4):
-            x, yy = s*(.487+i*.071),3.542+.011*i
-            plate(body, [(x-.016,yy),(x+.018,yy+.005),(x+.033,yy+.052),(x+.004,yy+.049)],
-                  (.548,.552,.558), ["iron","gunmetal","iron"])
-        for x, yy in [(.21,3.638),(.786,3.637),(.713,3.416),(.605,2.947),(.446,2.484)]:
-            fastener(body,s*x,yy,.52 if yy>3.4 else .403)
-        # Stacked intercostal castings terminate in an exposed underarm actuator.
+            x=.350+i*.034; y=3.831+i*.023
+            p.ribbon(mirrored([(x-.009,y-.003),(x+.018,y+.030)],s),.010,'edge',lift=.068)
+        p.ribbon(mirrored([(.423,3.615),(.642,3.745),(.757,3.783)],s),.022 if s<0 else .013,
+                 'bone' if s<0 else 'gunmetal',lift=.056)
         for i in range(3):
-            yy=2.77+i*.117
-            outline = [(.341,yy+.085),(.582,yy+.198),(.738,yy+.236),(.700,yy+.143),
-                       (.521,yy+.060),(.363,yy+.016)]
-            plate(body,mirrored(outline,s),(.218,.383,.438+i*.005),["iron","gunmetal","blue2" if i==2 else "blue"])
-        for i in range(3):
-            xx=.295+i*.062
-            conduit(body,(s*xx,2.67,.284),(s*(xx+.12),2.57,.352),(s*(xx+.04),2.40,.290),
-                    (s*(xx-.019),2.229,.234),.017+i*.002,"rubber")
-        # Rear radiator with narrowed lower aperture and removable vanes.
-        for i in range(7):
-            yy=2.975+i*.077
-            plate(body,mirrored([(.355,yy),(.637,yy+.013),(.659,yy+.039),(.378,yy+.032)],s),
-                  (-.61,-.663,-.697),["iron","piston","gunmetal"])
-        for i in range(2):
-            xx=.24+i*.065
-            conduit(body,(s*xx,3.70,-.31),(s*(xx+.04),3.46,-.62),(s*(xx+.06),2.85,-.65),
-                    (s*(xx-.04),2.53,-.281),.023)
-        plate(body,mirrored([(.72,3.72),(.81,3.97),(.92,4.049),(1.00,4.009),
-                             (.926,3.758),(.828,3.684)],s),(-.415,-.06,.029),["iron","edge","blue"])
-    plate(body,[(-.29,2.121),(.293,2.121),(.253,2.054),(-.25,2.054)],(.328,.384,.394),["iron","gunmetal","deep"])
-    for x in (-.196,-.066,.066,.196):
-        fastener(body,x,2.089,.394,.016)
-    # Serial lettering and factory witness marks are cut as solid stencils.
-    stencil(body, "B04", (-.699, 3.579, .557), .069, "bone")
-    for i in range(5):
-        x=.494+i*.029
-        strip(body,(x,3.575),(x+.012,3.608),.006,.558,"bone" if i<4 else "orange")
-    for i in range(4):
-        y=2.82+i*.131
-        plate(body,[(-.203,y+.066),(-.132,y+.127),(.135,y+.127),(.207,y+.063),
-                    (.144,y-.003),(-.135,y-.003)],(-.38,-.50,-.548),
-              ["rubber","gunmetal","deep" if i%2 else "blue"])
-        for x in (-.102,.102):
-            fastener(body,x,y+.062,-.545,.014,-1)
+            x=.557+i*.036; y=3.703+i*.020
+            p.ribbon(mirrored([(x,y),(x+.015,y+.011)],s),.009,'ivory',lift=.059)
+    # Nested spine around the deep core. Each of the two rails is a continuous piece.
     for s in (-1,1):
-        conduit(body,(s*.266,3.60,-.458),(s*.356,3.254,-.608),
-                (s*.276,2.698,-.575),(s*.174,2.344,-.291),.029,"rubber",3)
+        p.ribbon(mirrored([(.106,3.755),(.126,3.575),(.107,3.429),(.057,3.358)],s),.014,'gunmetal',lift=.019)
 
 
-def helmet(head):
-    # The pilot compartment is a narrow swept armored cowl sunk into its gimbal.
-    armor(head,[(3.90,0,.065,.132,.125),(4.029,0,.098,.197,.193),(4.155,0,.113,.242,.234),
-                (4.288,0,.088,.259,.246),(4.393,0,.025,.225,.229),(4.447,0,-.045,.136,.178)],
-          ["iron","gunmetal","deep","blue","blue2"], ["iron","blue"], round_sides=16)
+def broaden(part, x0, x1, y0, y1, width, depth):
+    verts=[]
+    for x,y,z in part.vertices:
+        t=max(0,min(1,(y-y0)/(y1-y0))); center=x0+(x1-x0)*t
+        verts.append((center+(x-center)*width,y,z*depth))
+    part.vertices=verts
+
+
+def armored_midsection(body):
     for s in (-1,1):
-        outline=[(.014,4.387),(.13,4.411),(.255,4.329),(.274,4.245),(.220,4.225),
-                 (.109,4.268),(.010,4.253)]
-        plate(head,mirrored(outline,s),(.167,.303,.374),["iron","deep","blue2"])
-        glazing = [(.013,4.244),(.112,4.258),(.220,4.215),(.187,4.170),(.082,4.190),(.014,4.205)]
-        plate(head,mirrored(glazing,s),(.255,.333,.353),["iron","gunmetal","glass"])
-        slit = [(.024,4.233),(.109,4.244),(.192,4.216),(.168,4.207),(.103,4.221),(.024,4.216)]
-        plate(head,mirrored(slit,s),(.345,.353,.357),["glass","glass","visor"])
-        cheek=[(.244,4.207),(.239,4.138),(.11,4.021),(.052,4.018),(.081,4.125),(.166,4.182)]
-        plate(head,mirrored(cheek,s),(.146,.279,.325),["rubber","blue","gunmetal"])
-        for i in range(3):
-            x,y=s*(.088+.013*i),4.078+.024*i
-            rod(head,(x,y,.325),(x+s*.043,y+.018,.331),.006,"piston",sides=6)
-        spindle(head,(s*.203,4.197,-.002),(s*.296,4.197,-.002),
-                [(0,.092),(.52,.092),(.76,.086),(.88,.071),(1,.064)],
-                ["iron","piston","deep","gunmetal"],sides=18,cap="deep")
-        conduit(head,(s*.207,4.163,-.112),(s*.283,4.113,-.128),(s*.224,4.049,-.155),
-                (s*.137,3.962,-.099),.016)
-    plate(head,[(-.048,4.434),(0,4.478),(.046,4.433),(.038,4.282),(0,4.251),(-.032,4.286)],
-          (.02,.243,.354),["deep","edge","blue"])
-    plate(head,[(-.063,4.179),(0,4.204),(.063,4.179),(.072,4.099),(0,4.013),(-.071,4.096)],
-          (.23,.315,.346),["iron","blue","gunmetal"])
-    for i in range(4):
-        yy=4.083+i*.022
-        plate(head,[(-.038,yy),(.039,yy),(.042,yy+.009),(-.042,yy+.009)],
-              (.342,.347,.349),["iron","gunmetal","iron"])
+        cast(body,s,[(.094,3.132,.269),(.265,3.205,.290),(.437,3.133,.176),(.405,2.978,.169),
+                     (.303,2.825,.247),(.161,2.833,.321)],.117,(.264,3.005,.379),'deep','iron')
+        cast(body,s,[(.081,2.839,.261),(.255,2.901,.278),(.339,2.857,.189),(.313,2.669,.184),
+                     (.173,2.595,.255),(.090,2.649,.288)],.097,(.197,2.747,.351),'blue','gunmetal')
+        cast(body,s,[(.235,2.491,.187),(.366,2.697,.160),(.441,2.754,.067),(.463,2.578,.043),
+                     (.377,2.434,.149)],.096,(.347,2.556,.239),'gunmetal','iron')
+    hull_facets(body)
 
 
-def shoulder_mantle(arm, s):
-    # Three independent overlapping pauldrons arc from the neck yoke to the deltoid.
-    armor(arm,[(3.37,s*1.14,-.024,.282,.294),(3.48,s*1.14,-.036,.397,.342),
-               (3.63,s*1.145,-.057,.425,.359),(3.77,s*1.12,-.095,.371,.305),
-               (3.859,s*1.14,-.083,.252,.248)],["gunmetal","iron","deep","gunmetal"],round_sides=20)
-    mantle=[(.779,3.798),(.937,3.940),(1.211,3.926),(1.538,3.705),(1.58,3.588),
-            (1.439,3.628),(1.172,3.775),(.999,3.794),(.811,3.704)]
-    for i in range(3):
-        outline=[(x+(i*.05 if x>1.10 else i*.018), y-i*.108) for x,y in mantle]
-        plate(arm,mirrored(outline,s),(-.311+i*.053,.193+i*.051,.261+i*.049),
-              ["iron","gunmetal","blue2" if i==0 else "blue" if i==1 else "deep"])
-    panel=[(.943,3.828),(1.074,3.879),(1.263,3.840),(1.369,3.747),(1.213,3.807),(1.074,3.827)]
-    plate(arm,mirrored(panel,s),(.231,.264,.272),["iron","edge","blue"])
-    for i in range(4):
-        x,y=1.36+i*.048,3.689-i*.028
-        plate(arm,mirrored([(x,y),(x+.024,y-.012),(x+.037,y+.043),(x+.010,y+.06)],s),
-              (.260,.273,.279),["deep","bone","bone" if i<3 else "orange"])
-    for i in range(3):
-        fastener(arm,s*(.949+i*.236),3.709-i*.035,.331,.017)
-    if s > 0:
-        stencil(arm,"07",(1.017,3.604,.365),.073,"ivory")
-    # A peripheral lifting handle, plus flexible bundles from the shoulder to the upper arm.
-    conduit(arm,(s*.888,3.841,-.10),(s*.930,4.013,-.009),(s*1.095,4.007,-.048),
-            (s*1.138,3.857,-.140),.026,"gunmetal")
-    for i in range(3):
-        x=s*(1.12+i*.071)
-        conduit(arm,(x,3.477,.123),(x+s*.045,3.383,.239),(x+s*.045,3.219,.202),
-                (x+s*.038,2.948,.088),.019,"rubber")
-    for i in range(3):
-        yy=3.10+i*.092
-        plate(arm,mirrored([(1.031,yy),(1.292,yy+.086),(1.357,yy+.051),(1.083,yy-.033)],s),
-              (.057,.140,.174),["iron","gunmetal","blue"])
+def limb_shells(upper,lower,s,leg=False):
+    if leg:
+        cast(upper,s,[(.296,2.207,.099),(.433,2.282,.097),(.493,2.092,.261),(.474,1.959,.245),
+                      (.402,1.748,.148),(.312,1.829,.035)],.15,(.384,2.059,.269),'deep','gunmetal')
+        cast(upper,s,[(.497,2.229,-.136),(.679,2.179,-.099),(.732,1.968,-.101),
+                      (.674,1.658,-.098),(.567,1.583,-.083),(.480,1.950,-.129)],.184,(.618,1.98,-.054),'gunmetal','iron')
+        # Long teardrop thigh fairing with a dark channel between its two cast lips.
+        skin=Skin(upper)
+        skin.panel(mirrored([(.417,2.156),(.533,2.220),(.640,2.130),(.665,2.055),
+                             (.551,1.902),(.463,1.867),(.391,2.031)],s),'blue',lift=.034)
+        skin.panel(mirrored([(.482,1.813),(.589,1.923),(.627,1.926),(.609,1.760),(.526,1.566)],s),
+                   'deep',lift=.035)
+        skin.ribbon(mirrored([(.461,2.156),(.537,2.176),(.600,2.144)],s),.030,'bone',lift=.045)
+        skin=Skin(lower)
+        skin.panel(mirrored([(.538,1.051),(.608,1.097),(.726,.947),(.709,.837),(.623,.698),(.573,.797)],s),
+                   'blue2',lift=.032)
+        skin.ribbon(mirrored([(.578,1.046),(.621,1.057),(.660,1.000)],s),.022,'bone' if s<0 else 'edge',lift=.046)
+        # Broad angled external bearing guard hides the service axle head in side view.
+        cast(lower,s,[(.695,1.422,.183),(.775,1.382,.078),(.800,1.263,.043),(.758,1.175,.113),
+                      (.717,1.239,.236)],.141,(.777,1.302,.237),'deep','gunmetal')
+        broaden(upper,s*.619,s*.415,1.285,2.276,1.42,1.13)
+        broaden(lower,s*.705,s*.619,.29,1.285,1.20,1.08)
+    else:
+        cast(upper,s,[(1.031,3.634,-.015),(1.188,3.695,.055),(1.335,3.535,.092),
+                      (1.395,3.352,.057),(1.305,3.140,.126),(1.197,3.033,.143),
+                      (1.130,3.165,.147)],.176,(1.195,3.391,.270),'blue','deep')
+        cast(upper,s,[(1.201,3.615,-.166),(1.370,3.637,-.135),(1.443,3.365,-.098),
+                      (1.370,3.091,-.063),(1.295,3.166,-.077)],.170,(1.351,3.412,-.017),'gunmetal','iron')
+        # Only the hanging upper arm is thickened; the shoulder remains swept.
+        upper.vertices=[(s*1.237+(x-s*1.237)*(1+.43*max(0,min(1,(3.661-y)/.11))),y,z)
+                        for x,y,z in upper.vertices]
+        if s<0:
+            skin=Skin(lower)
+            skin.panel(mirrored([(1.255,2.678),(1.393,2.788),(1.471,2.711),(1.440,2.560),
+                                 (1.322,2.448),(1.256,2.498)],s),'deep',lift=.035)
+            skin.ribbon(mirrored([(1.359,2.716),(1.416,2.744),(1.440,2.710)],s),.026,'ivory',lift=.045)
 
 
-def emitter(arm):
-    # A fictional induction array: the close view reveals a ribbed shroud, three
-    # independently jacketed emitters, a black recessed aperture and cable loom.
-    spindle(arm,(1.25,2.83,.012),(1.31,2.578,.755),
-            [(0,.154),(.09,.190),(.22,.210),(.26,.256),(.43,.281),(.58,.278),(.71,.222),(.95,.218),(1,.190)],
-            ["iron","piston","gunmetal","deep","blue","blue2","gunmetal","iron"],
-            sides=24,cap="iron")
-    for i in range(6):
-        z=.262+.072*i
-        spindle(arm,(1.264+i*.0057,2.753-i*.024,z),(1.267+i*.0057,2.740-i*.024,z+.033),
-                [(0,.239),(.20,.271),(.67,.272),(1,.246)],["iron","gunmetal","piston"],
-                sides=22)
-    for i in range(3):
-        a=i*2*pi/3+pi/2
-        dx=.121*cos(a); dy=.105*sin(a)
-        spindle(arm,(1.29+dx,2.658+dy,.541),(1.317+dx,2.562+dy,.836),
-                [(0,.079),(.22,.080),(.28,.067),(.66,.068),(.76,.086),(.91,.086),(1,.065)],
-                ["iron","piston","gunmetal","iron","gunmetal","edge"],sides=18,cap="iron")
-        spindle(arm,(1.317+dx,2.562+dy,.835),(1.318+dx,2.559+dy,.847),
-                [(0,.048),(1,.035)],["gunmetal"],sides=16,cap="rust")
-    annulus(arm,1.317,2.562,[(.768,.235),(.789,.240),(.812,.233),(.817,.206),
-                              (.809,.198),(.776,.196)],["deep","blue","edge","gunmetal","iron","deep"],36)
-    for sign in (-1,1):
-        piston(arm,(1.246+sign*.204,2.789,.13),(1.313+sign*.212,2.64,.541),.050)
-        conduit(arm,(1.250+sign*.131,2.854,-.044),(1.290+sign*.341,2.921,.104),
-                (1.30+sign*.294,2.703,.419),(1.297+sign*.207,2.672,.591),.032)
-    for i in range(5):
-        z=.18+i*.068
-        rod(arm,(1.21,3.027-i*.017,z),(1.345,3.005-i*.017,z+.012),.021,"gunmetal")
+def visor(head):
+    p=Skin(head)
+    track=[(-.177,4.149),(-.142,4.142),(-.083,4.137),(0,4.132),(.083,4.137),(.142,4.142),(.177,4.149)]
+    p.ribbon(track,.049,'glass',lift=.020)
+    p.ribbon(track,.018,'heat',lift=.029)
+    for s in (-1,1):
+        p.ribbon(mirrored([(.048,4.198),(.134,4.207),(.187,4.199)],s),.012,'gunmetal',lift=.014)
 
 
-def arm_details(arm):
-    for i in range(3):
-        x=-1.482+i*.124
-        plate(arm,[(x,2.562),(x+.065,2.612),(x+.102,2.594),(x+.050,2.406),(x+.007,2.387)],
-              (.301,.330,.352),["iron","gunmetal","blue"])
-        fastener(arm,x+.037,2.522,.352,.014)
-    for dx in (-.15,.12):
-        conduit(arm,(-1.25+dx,2.761,-.03),(-1.35+dx,2.624,-.22),
-                (-1.36+dx,2.42,-.151),(-1.321+dx,2.281,.108),.028)
-
-
-def gauntlet(hand):
-    armor(hand,[(2.011,-1.319,.245,.164,.099),(2.059,-1.317,.241,.205,.135),
-                (2.183,-1.321,.221,.214,.143),(2.264,-1.319,.192,.155,.116)],
-          ["iron","gunmetal","deep"])
-    palm=[(-1.502,2.162),(-1.425,2.234),(-1.223,2.231),(-1.149,2.170),
-          (-1.157,2.079),(-1.281,2.042),(-1.474,2.064)]
-    plate(hand,palm,(.296,.351,.365),["iron","deep","blue2"])
-    # Each digit has a knuckle drum, phalanx plates and a curled pad.
-    for i in range(4):
-        x=-1.465+i*.091
-        off=.016*abs(1.3-i)
-        a=Vector((x,2.080,.284)); b=Vector((x-.002,1.964+off,.315))
-        c=Vector((x+.005,1.884+off*1.5,.267)); d=Vector((x+.009,1.857+off*1.5,.194))
-        for start,end,radius in [(a,b,.055),(b,c,.047),(c,d,.041)]:
-            spindle(hand,start,end,[(0,radius*.64),(.18,radius),(.74,radius),(.89,radius*.77),(1,radius*.66)],
-                    ["iron","blue","gunmetal","piston"],sides=10)
-            rod(hand,start+Vector((-.043,0,0)),start+Vector((.043,0,0)),radius*.56,"gunmetal",sides=10)
-    for a,b,r in [((-1.117,2.169,.214),(-1.077,2.084,.268),.069),
-                  ((-1.077,2.084,.268),(-1.105,1.995,.249),.054)]:
-        spindle(hand,a,b,[(0,r*.72),(.2,r),(.69,r),(.9,r*.81),(1,r*.69)],
-                ["iron","blue","gunmetal","piston"],sides=10)
-
-
-def leg_details(thigh, calf, s):
-    for i in range(3):
-        yy=1.42+i*.103
-        plate(thigh,mirrored([(.367,yy+.075),(.483,yy+.158),(.691,yy+.144),
-                               (.686,yy+.10),(.518,yy+.077),(.391,yy+.008)],s),
-              (.183,.251,.277+i*.004),["rubber","deep","blue2"])
-        x=.710+i*.023
-        piston(thigh,(s*x,1.786,-.061+i*.042),(s*(x+.024),1.287,.014+i*.038),.031)
-    plate(thigh,mirrored([(.386,1.747),(.45,1.790),(.563,1.776),(.499,1.733)],s),
-          (.242,.264,.272),["deep","bone","bone"])
-    for x,yy in [(.425,1.657),(.664,1.625),(.512,1.340)]:
-        fastener(thigh,s*x,yy,.274,.015)
-    for i in range(3):
-        x=s*(.509+i*.053)
-        conduit(thigh,(x,1.863,-.183),(x+s*.009,1.639,-.371),
-                (x+s*.052,1.382,-.319),(x+s*.038,1.137,-.123),.021)
-    for s2 in (-1,1):
-        dx=s2*.17
-        plate(calf,mirrored([(.548+dx,1.005),(.623+dx,.935),(.613+dx,.692),(.571+dx,.587),
-                            (.517+dx,.708)],s),(.006,.168,.201),["iron","gunmetal","deep"])
-        conduit(calf,(s*(.55+dx),1.063,-.102),(s*(.56+dx),.957,-.389),
-                (s*(.57+dx),.526,-.354),(s*(.59+dx),.338,-.143),.030)
-    for i in range(4):
-        yy=.545+i*.087
-        plate(calf,mirrored([(.438,yy+.025),(.555,yy+.105),(.684,yy+.084),
-                            (.661,yy+.046),(.553,yy+.061),(.462,yy-.002)],s),
-              (.192,.221,.246),["iron","edge","blue"])
-    for i in range(3):
-        x=s*(.438+i*.150)
-        armor(calf,[(.127,x,.445,.07,.092),(.159,x,.462,.075,.106),
-                    (.217,x,.448,.069,.085),(.241,x,.406,.051,.056)],
-              ["rubber","gunmetal","blue2"])
-        fastener(calf,x,.177,.558,.012)
-    for i in range(4):
-        yy=.075
-        z=-.21+i*.137
-        spindle(calf,(s*.866,yy,z),(s*.903,yy,z),[(0,.035),(1,.028)],["gunmetal"],sides=8)
-    for x,yy,zz in [(.423,1.207,.302),(.660,1.196,.302),(.637,.872,.243),(.514,.548,.238)]:
-        fastener(calf,s*x,yy,zz,.017)
-    for y,z,x,r in [(1.132,.044,.804,.131),(.309,-.036,.778,.078)]:
-        spindle(calf,(s*(x-.006),y,z),(s*(x+.022),y,z),
-                [(0,r),(.34,r),(.49,r*.87),(.69,r*.63),(1,r*.55)],
-                ["iron","piston","gunmetal","deep"],sides=18,cap="gunmetal")
-        for i in range(5):
-            theta=i*2*pi/5+pi/2
-            yy, zz=y+r*.76*sin(theta), z+r*.76*cos(theta)
-            spindle(calf,(s*(x+.011),yy,zz),(s*(x+.022),yy,zz),
-                    [(0,r*.095),(1,r*.077)],["iron"],sides=6,cap="piston")
-
-
-def strip(part, a, b, width, z, finish):
-    dx,dy=b[0]-a[0],b[1]-a[1]
-    length=(dx*dx+dy*dy)**.5
-    nx,ny=-dy/length*width*.5,dx/length*width*.5
-    outline=[(a[0]+nx,a[1]+ny),(b[0]+nx,b[1]+ny),(b[0]-nx,b[1]-ny),(a[0]-nx,a[1]-ny)]
-    plate(part,outline,(z-.0018,z-.0005,z),[finish,finish,finish])
-
-
-def stencil(part, text, origin, height, finish):
-    x,y,z=origin
-    # Segmented dockyard identification font. Physical paint marks survive export.
-    lines=[((.09,1),(.62,1)),((.69,.92),(.69,.58)),((.69,.43),(.69,.085)),
-           ((.61,0),(.09,0)),((0,.086),(0,.43)),((0,.58),(0,.92)),((.073,.50),(.609,.50))]
-    glyphs={"0":[0,1,2,3,4,5],"4":[1,2,5,6],"7":[0,1,2],"B":[0,1,2,3,4,5,6]}
+def surface_tag(skin, x, y, h, text):
+    lines=[((.09,1),(.62,1)),((.69,.92),(.69,.58)),((.69,.43),(.69,.085)),((.61,0),(.09,0)),
+           ((0,.086),(0,.43)),((0,.58),(0,.92)),((.073,.50),(.609,.50))]
     for char in text:
-        for edge in glyphs[char]:
-            a,b=lines[edge]
-            strip(part,(x+a[0]*height,y+a[1]*height),(x+b[0]*height,y+b[1]*height),
-                  height*.115,z,finish)
-        x+=height*.93
-def build_body():
-    body = Part("body")
-    # A narrow articulated waist leaves a window between the hips and the ribs.
-    armor(body, [(1.74, 0, -.02, .38, .23), (1.90, 0, .00, .65, .34),
-                 (2.12, 0, .00, .67, .36), (2.24, 0, -.02, .43, .27)],
-          ["gunmetal", "deep", "blue"], ["iron", "iron"])
-    plate(body, [(-.38, 2.14), (-.31, 1.90), (0, 1.73), (.31, 1.90), (.38, 2.14)],
-          (.23, .35, .39), ["deep", "edge", "blue"])
-    armor(body, [(2.13, 0, -.02, .33, .24), (2.32, 0, -.045, .34, .27),
-                 (2.57, 0, -.04, .46, .32), (2.77, 0, -.04, .54, .33)],
-          ["iron", "gunmetal", "deep"])
-    for y, w in [(2.24, .33), (2.36, .37), (2.49, .405)]:
-        plate(body, [(-w, y + .14), (-w * .89, y + .025), (0, y - .033),
-                     (w * .89, y + .025), (w, y + .14), (0, y + .077)],
-              (.22, .30, .332), ["iron", "gunmetal", "edge"])
-    # The upper hull widens into a heavy yoke, then drops to an exposed neck.
-    armor(body, [(2.62, 0, -.055, .42, .30), (2.79, 0, -.06, .63, .42),
-                 (3.17, 0, -.045, .82, .46), (3.53, 0, -.015, .96, .46),
-                 (3.74, 0, -.04, .78, .35), (3.82, 0, -.04, .47, .28)],
-          ["gunmetal", "deep", "blue", "blue", "edge"], ["iron", "gunmetal"])
-    upper = [(.052, 3.70), (.29, 3.78), (.79, 3.70), (.90, 3.62),
-             (.72, 3.36), (.40, 3.23), (.287, 3.45), (.077, 3.56)]
-    rib = [(.37, 3.27), (.75, 3.41), (.73, 3.14), (.57, 2.87),
-           (.21, 2.73), (.27, 2.92), (.38, 3.03)]
-    hip = [(.34, 2.14), (.58, 2.23), (.79, 2.10), (.72, 1.85),
-           (.54, 1.80), (.41, 1.91)]
-    for s in (-1, 1):
-        plate(body, mirrored(upper, s), (.27, .452, .513), ["deep", "gunmetal", "blue2"])
-        plate(body, mirrored(rib, s), (.22, .374, .415), ["deep", "blue", "edge"])
-        plate(body, mirrored(hip, s), (.085, .261, .293), ["iron", "deep", "gunmetal"])
+        for seg in {'0':[0,1,2,3,4,5],'4':[1,2,5,6],'7':[0,1,2]}[char]:
+            a,b=lines[seg];skin.ribbon([(x+a[0]*h,y+a[1]*h),(x+b[0]*h,y+b[1]*h)],.008,'bone',lift=.070)
+        x+=h*.93
+
+
+def studs(skin, coordinates, radius=.016, lift=.048):
+    for x,y in coordinates:
+        z=skin.depth(x,y)
+        if z is not None: fastener(skin.part,x,y,z+lift,radius)
+
+
+def louvers(skin, sign, x, y, width, n, spacing, slope=.18):
+    height=n*spacing
+    outline=[(x,y+.018),(x+width-.020,y+width*slope),(x+width,y+width*slope+.026),
+             (x+width-.014,y+height+width*slope),(x+.014,y+height)]
+    skin.panel(mirrored(outline,sign),'iron',gap=.009,lift=.048)
+    for i in range(n):
+        yy=y+.024+i*spacing
+        skin.ribbon(mirrored([(x+.014,yy),(x+width-.022,yy+width*slope)],sign),.011,'gunmetal',lift=.064)
+
+
+def shoulder_hardware(part,s):
+    skin=Skin(part)
+    louvers(skin,s,1.176,3.669,.212,4,.038)
+    studs(skin,mirrored([(.979,3.902),(1.445,3.927),(1.537,3.710),(1.514,4.059)],s),.018,.024)
+    if s<0: surface_tag(skin,-1.286,4.008,.076,'04')
+    for i in range(2):
+        x=s*(1.346+i*.071)
+        conduit(part,(x,3.630,-.168),(x+s*.104,3.517,-.279),(x+s*.116,3.252,-.258),
+                (x+s*.018,3.115,-.154),.026,'rubber')
+    cast(part,s,[(1.028,3.602,-.152),(1.187,3.666,-.207),(1.277,3.552,-.224),
+                 (1.263,3.385,-.217),(1.126,3.324,-.166),(1.061,3.479,-.131)],.104,
+         (1.162,3.501,-.105),'deep','iron')
+    for i in range(3):
+        y=3.262+i*.078
+        plate(part,mirrored([(1.126,y),(1.310,y+.055),(1.335,y+.078),(1.142,y+.033)],s),
+              (.112,.179,.191),['iron','gunmetal','gunmetal'])
+
+
+def trunk_hardware(part):
+    skin=Skin(part)
+    for s in (-1,1):
+        studs(skin,mirrored([(.229,3.816),(.725,3.807),(.627,3.637),(.256,3.479),(.198,2.411),(.564,2.378)],s),.014,.042)
+        skin.ribbon(mirrored([(.420,3.913),(.630,3.943),(.758,3.906)],s),.019,'gunmetal',lift=.057)
+        # Armored neck shroud envelops the helmet's lower/rear sides.
+        cast(part,s,[(.189,3.984,.165),(.211,4.085,-.110),(.320,4.158,-.258),
+                     (.432,4.118,-.283),(.416,4.008,-.027),(.306,3.936,.133)],.14,
+             (.304,4.044,.067),'deep','iron')
+        # Paired rear armor doors straddle the exposed spine and rear waist cable trunk.
+        for j in range(3):
+            y=3.010+j*.218
+            plate(part,mirrored([(.080,y+.041),(.284,y+.011),(.369,y+.091),(.355,y+.235),
+                                 (.154,y+.255),(.073,y+.169)],s),(-.406,-.529,-.553),['iron','gunmetal','blue'])
         for i in range(3):
-            x, y = .49 + i * .102, 3.537 + i * .022
-            plate(body, mirrored([(x, y), (x + .033, y + .013), (x + .071, y + .101),
-                                  (x + .037, y + .096)], s),
-                  (.504, .517, .523), ["iron", "gunmetal", "gunmetal"])
-        piston(body, (s * .52, 2.07, .13), (s * .68, 2.86, .115), .064)
-        # Rear heat exchangers with raised, individually ribbed cheeks.
-        armor(body, [(2.69, s * .47, -.29, .15, .12), (2.85, s * .49, -.41, .21, .22),
-                     (3.47, s * .54, -.40, .245, .26), (3.73, s * .54, -.40, .19, .23),
-                     (3.79, s * .53, -.39, .14, .16)], ["iron", "deep", "edge", "blue"])
-        for y in (2.96, 3.10, 3.24, 3.38):
-            armor(body, [(y, s * .51, -.608, .14, .06), (y + .052, s * .51, -.627, .15, .05)],
-                  ["gunmetal"])
-        spindle(body, (s * .53, 3.66, -.42), (s * .53, 3.85, -.42),
-                [(0, .147), (.72, .14), (.80, .117), (1, .109)],
-                ["deep", "piston", "gunmetal"], cap="iron")
-    turbine(body)
-    spindle(body, (0, 3.72, .015), (0, 4.063, .015),
-            [(0, .195), (.18, .223), (.25, .174), (.62, .173), (.72, .195), (1, .172)],
-            ["gunmetal", "piston", "iron", "gunmetal", "piston"], sides=10)
-    armor(body, [(3.752, 0, -.048, .43, .264), (3.850, 0, -.051, .351, .225),
-                 (3.906, 0, -.048, .298, .208)], ["deep", "edge"], ["iron", "gunmetal"])
-    plate(body, [(-.22, 3.43), (-.16, 3.51), (.16, 3.51), (.22, 3.43),
-                 (.15, 3.36), (-.15, 3.36)], (-.41, -.50, -.53), ["iron", "gunmetal", "deep"])
-    plate(body, [(-.125, 3.455), (.125, 3.455), (.096, 3.409), (-.096, 3.409)],
-          (-.525, -.537, -.544), ["rust", "rust", "orange"])
-    hull_details(body)
+            x=.348+i*.051
+            conduit(part,(s*x,3.862,-.368),(s*(x+.093),3.619,-.609),(s*(x-.052),2.858,-.542),
+                    (s*(x-.169),2.468,-.234),.020,'rubber')
+        for j in range(2):
+            x=.132+j*.092
+            piston(part,(s*x,2.338,-.191),(s*(x+.066),3.011,-.187),.061-j*.007)
+    # Central rear armor and horizontal engine-bracing clevis.
+    armor(part,[(2.398,0,-.139,.165,.135),(2.537,0,-.205,.178,.133),
+                (2.845,0,-.202,.162,.148),(3.102,0,-.204,.232,.190)],['gunmetal','deep','iron'])
+    for z,yy in [(-.350,2.596),(-.348,2.740)]:
+        plate(part,[(-.095,yy),(.087,yy),(.096,yy+.072),(-.096,yy+.072)],(z+.026,z-.004,z-.020),['iron','gunmetal','gunmetal'])
+    for i in range(5):
+        y=2.736+i*.044
+        rod(part,(-.065,y,.392),(.066,y+.006,.394),.008,'gunmetal')
+
+
+def limb_hardware(upper,lower,s):
+    skin=Skin(upper)
+    for x,y in [(.427,2.114),(.644,2.071),(.528,1.802)]:studs(skin,[(s*x,y)],.015,.035)
+    louvers(skin,s,.515,1.957,.111,3,.035,.15)
+    skin=Skin(lower)
+    studs(skin,mirrored([(.530,1.322),(.698,1.311),(.566,1.003),(.700,.901),(.635,.505)],s),.016,.031)
+    for x,y in [(.56,1.284),(.62,1.312)]:skin.ribbon(mirrored([(x,y),(x+.037,y+.026)],s),.012,'bone',lift=.034)
+    # Mechanical Achilles assembly, anchored to a deep heel cup.
+    for i in range(2):
+        dx=(-.095,.095)[i]
+        piston(lower,(s*(.710+dx),.166,-.292),(s*(.676+dx),.792,-.203),.057)
+    for k in range(3):
+        z=-.230+k*.117
+        arch(lower,s,[(.71,.075,z,1),(.71,.078,z+.043,1)],.228,.038,'gunmetal')
+
+
+def load_cradle(body):
+    # The yaw bearing, lumbar drive housing and thoracic box form one continuous
+    # load path. Keep open space outside the body's flanks, not inside the spine.
+    armor(body,[(2.242,0,-.077,.423,.221),(2.338,0,-.057,.466,.264),
+                (2.472,0,-.045,.429,.273),(2.605,0,-.058,.391,.278),
+                (2.765,0,-.078,.416,.294),(3.001,0,-.099,.488,.324),
+                (3.203,0,-.101,.558,.335),(3.341,0,-.119,.576,.322)],
+          ['gunmetal','deep','iron','gunmetal','deep','blue','gunmetal'])
+    armor(body,[(2.266,0,-.181,.374,.168),(2.366,0,-.234,.373,.172),
+                (2.594,0,-.252,.297,.186),(2.906,0,-.273,.329,.205),
+                (3.156,0,-.249,.339,.222)],['gunmetal','deep','gunmetal','deep'])
+    for sign in (-1,1):
+        # Large oblique side shields tie the inferolateral rib to the pelvic ring.
+        cast(body,sign,[(.291,3.101,.222),(.475,3.225,.214),(.647,3.327,.093),
+                        (.632,3.098,.041),(.566,2.833,.066),(.397,2.646,.173),(.299,2.695,.236)],
+             .258,(.464,2.982,.342),'deep','gunmetal')
+        cast(body,sign,[(.331,2.703,.192),(.573,2.902,.074),(.561,2.717,.038),(.498,2.498,.061),
+                        (.419,2.406,.136),(.325,2.432,.207)],.202,(.438,2.614,.263),'blue','iron')
+        # Short service slots in the broad flank cover, set on one directional axis.
+        skin=Skin(body)
+        for k in range(3):
+            x=.413+k*.031;y=2.893+k*.037
+            skin.ribbon(mirrored([(x,y),(x+.078,y+.083)],sign),.011,'iron',lift=.011)
+        piston(body,(sign*.252,2.447,-.379),(sign*.329,3.066,-.418),.068)
+        for j in range(3):
+            y=2.625+j*.147
+            plate(body,mirrored([(.056,y),(.237,y+.016),(.252,y+.089),(.216,y+.113),
+                                 (.065,y+.100)],sign),(-.380,-.457,-.486),['iron','gunmetal','deep'])
+
+
+def bearing_cover(part,s,x,y,z):
+    # This stamped irregular plate sits on the external plane of the knee, over its axle.
+    profile=[(.128,.047),(.101,.151),(-.006,.177),(-.135,.098),(-.149,-.021),
+             (-.061,-.133),(.068,-.134),(.161,-.059)]
+    rings=[]
+    for xx,fac in [(x-.049,.96),(x,.99),(x+.014,.94)]:
+        rings.append([(s*xx,y+dy*fac,z+dz*fac) for dy,dz in profile])
+    part.bevel=.57;part.shell(rings,[['iron']*8,['gunmetal']*8],['gunmetal','deep']);part.bevel=0
+    for dx,dz in [(.084,-.056),(-.073,.099)]:
+        spindle(part,(s*(x+.013),y+dx,z+dz),(s*(x+.022),y+dx,z+dz),[(0,.017),(1,.013)],['gunmetal'],sides=6,cap='piston')
+
+
+def build_body():
+    body=Part('body')
+    # Internal load frame deliberately stays behind the forward split cuirass.
+    armor(body,[(2.13,0,-.074,.34,.19),(2.29,0,-.078,.52,.267),(2.47,0,-.081,.42,.25),
+                (2.62,0,-.045,.262,.186),(2.88,0,-.077,.255,.188),(3.10,0,-.121,.415,.253),
+                (3.29,0,-.147,.650,.327),(3.63,0,-.102,.875,.414),(3.84,0,-.123,.832,.370),
+                (3.98,0,-.158,.477,.252)],['gunmetal','deep','gunmetal','rubber','iron','deep','iron','gunmetal','deep'])
+    # The steep chest wing rises toward the clavicle; a forked bottom exposes the energy well.
+    for s in (-1,1):
+        cast(body,s,[(.115,3.83,.455),(.334,3.993,.331),(.803,4.004,.151),(1.063,3.842,.093),
+                     (.839,3.666,.455),(.541,3.498,.566),(.200,3.275,.562),(.074,3.313,.502)],
+             .160,(.452,3.738,.665),'blue2','deep')
+        cast(body,s,[(.234,3.458,.559),(.794,3.701,.432),(.847,3.644,.275),(.594,3.378,.424),
+                     (.309,3.156,.485),(.23,3.161,.455)],.095,(.438,3.397,.544),'deep','iron')
+        cast(body,s,[(.296,3.138,.444),(.682,3.425,.332),(.741,3.477,.229),(.609,3.208,.263),
+                     (.361,2.964,.360),(.281,3.012,.374)],.080,(.438,3.199,.443),'blue','gunmetal')
+        # External shoulder spars leave daylight between the pauldron and pilot yoke.
+        arch(body,s,[(.346,4.006,-.460,1.0),(.491,4.039,-.235,1.18),(.798,4.011,-.019,1.07),
+                     (1.077,3.797,.145,.92)],.108,.088,'gunmetal')
+        for i in range(2):
+            x=.29+i*.09
+            piston(body,(s*x,2.411,-.006),(s*(x+.238),3.195,-.023),.063-i*.008)
+            conduit(body,(s*(x-.06),2.437,.067),(s*(x-.052),2.654,.224),
+                    (s*(x+.024),2.889,.283),(s*(x+.139),3.108,.186),.030-i*.004)
+        cast(body,s,[(.081,2.459,.297),(.336,2.519,.191),(.637,2.419,.096),(.662,2.302,.082),
+                     (.489,2.160,.185),(.190,2.299,.334)],.115,(.389,2.374,.364),'blue','iron')
+        cast(body,s,[(.097,2.390,.313),(.240,2.308,.355),(.275,2.125,.273),(.085,2.018,.111),
+                     (.052,2.207,.295)],.108,(.145,2.260,.390),'deep','gunmetal')
+        # The vented nacelles on the back ascend behind the shoulders, with a sawtooth trailing edge.
+        armor(body,[(2.990,s*.478,-.331,.161,.129),(3.11,s*.497,-.412,.209,.179),
+                    (3.61,s*.543,-.439,.219,.201),(3.86,s*.597,-.411,.170,.183),
+                    (4.11,s*.688,-.482,.107,.116)],['iron','deep','blue','gunmetal'])
+        for i in range(6):
+            y=3.116+i*.093
+            plate(body,mirrored([(.338,y+.030),(.652,y+.076),(.673,y+.102),(.387,y+.070)],s),
+                  (-.534,-.615,-.644),['iron','piston','gunmetal'])
+        conduit(body,(s*.221,3.791,-.426),(s*.302,3.48,-.647),(s*.240,2.91,-.578),
+                (s*.137,2.467,-.252),.038,'rubber',3)
+    # Layered vertical energy channel. The luminous spine is intentionally recessed within open metal jaws.
+    plate(body,[(-.095,3.912),(0,3.986),(.095,3.912),(.132,3.445),(.028,3.259),(-.028,3.259),(-.132,3.445)],
+          (.263,.399,.428),['iron','gunmetal','rubber'])
+    for s in (-1,1):
+        cast(body,s,[(.025,3.899,.427),(.071,3.866,.442),(.083,3.583,.455),(.036,3.389,.447),
+                     (.017,3.421,.442),(.041,3.633,.439)],.019,(.051,3.663,.462),'rust','gunmetal')
+        for k in range(5):
+            y=3.462+.076*k; x=.022+(.012 if 1<=k<=3 else .002)
+            plate(body,mirrored([(x-.009,y),(x+.010,y+.012),(x+.014,y+.062),(x-.005,y+.049)],s),
+                  (.426,.438,.442),['rust','heat','heat'])
+    # The belly suspension is a telescopic three-rail coupling seated in the pelvis.
+    armor(body,[(2.275,0,.109,.137,.116),(2.435,0,.147,.165,.118),(2.583,0,.163,.180,.125),
+                (2.78,0,.142,.156,.118),(3.069,0,.158,.20,.153)],['gunmetal','deep','gunmetal','iron'])
+    for sign in (-1,1):
+        piston(body,(sign*.092,2.273,.263),(sign*.124,3.016,.303),.044)
+    cast(body,1,[(-.153,3.090,.302),(.141,3.093,.302),(.170,3.014,.303),(.138,2.833,.305),
+                 (.086,2.758,.318),(-.116,2.776,.323),(-.173,2.938,.311)],.085,(.003,2.947,.381),'gunmetal','iron')
+    cast(body,1,[(-.119,2.781,.272),(.101,2.768,.276),(.128,2.713,.291),(.113,2.459,.302),
+                 (.072,2.418,.300),(-.109,2.439,.296),(-.132,2.640,.291)],.071,(.007,2.597,.353),'deep','gunmetal')
+    armored_midsection(body)
+    spindle(body,(0,3.825,-.010),(0,4.077,.084),[(0,.155),(.18,.176),(.32,.147),(.79,.147),(1,.13)],
+            ['gunmetal','piston','iron','gunmetal'])
+    load_cradle(body)
+    trunk_hardware(body)
     return body
 
 
 def build_head():
-    head = Part("head", (0, 3.97, .035))
-    helmet(head)
+    head=Part('head',(0,3.979,.095))
+    # The head is a low, uninterrupted armored brow riding on a protected gimbal.
+    rings=[]
+    cross=[(-.70,1),(.70,1),(1,.40),(.92,-.54),(.55,-1),(-.55,-1),(-.92,-.54),(-1,.40)]
+    for z,cy,rx,ry in [(-.259,4.180,.125,.052),(-.092,4.205,.203,.080),(.068,4.207,.243,.077),
+                       (.268,4.176,.232,.061),(.390,4.151,.213,.041),(.466,4.129,.172,.028)]:
+        rings.append([(x*rx,cy+y*ry,z) for x,y in cross])
+    head.bevel=.82;head.shell(rings,[[c]*8 for c in ['gunmetal','deep','deep','iron','glass']],['deep','glass']);head.bevel=0
+    for sign in (-1,1):
+        cast(head,sign,[(.095,4.214,.272),(.192,4.235,.150),(.213,4.221,-.077),
+                       (.145,4.268,-.160),(.054,4.265,-.075)],.025,(.121,4.250,.064),'deep','gunmetal')
+        cast(head,sign,[(.059,4.084,.325),(.159,4.115,.342),(.202,4.126,.165),(.160,4.055,.021),
+                        (.075,4.018,.134)],.052,(.126,4.091,.275),'iron','gunmetal')
+    visor(head)
+    head.vertices=[(x,y-.054,z+.012) for x,y,z in head.vertices]
+    head.pivot=(head.pivot[0],head.pivot[1]-.054,head.pivot[2]+.012)
     return head
 
 
-def build_arm(s):
-    arm = Part("armL" if s < 0 else "armR", (s * .99, 3.57, -.012))
-    # Concentric pin is visible below the round layered shoulder cowling.
-    hinge(arm, s * 1.02, 3.56, .00, .48, .262)
-    shoulder_mantle(arm, s)
-    piston(arm, (s * 1.17, 3.50, -.13), (s * 1.25, 2.79, -.09), .13)
-    armor(arm, [(2.91, s * 1.25, -.06, .16, .155), (2.97, s * 1.25, -.07, .207, .203),
-                (3.24, s * 1.21, -.07, .232, .237), (3.46, s * 1.155, -.07, .164, .17)],
-          ["gunmetal", "blue", "deep"], round_sides=8)
-    upper = arm
-    arm = Part("elbowL" if s < 0 else "elbowR", (s * 1.25, 2.84, .004))
-    hinge(arm, s * 1.25, 2.84, .004, .46, .184)
-    piston(arm, (s * 1.16, 3.24, .053), (s * 1.19, 2.79, .111), .061)
-    if s > 0:
-        emitter(arm)
-    else:
-        armor(arm, [(2.24, -1.32, .199, .16, .14), (2.34, -1.30, .166, .235, .204),
-                    (2.60, -1.29, .102, .27, .24), (2.76, -1.26, .055, .239, .192),
-                    (2.81, -1.25, .031, .155, .14)], ["gunmetal", "blue", "blue", "edge"])
-        plate(arm, [(-1.54, 2.65), (-1.30, 2.73), (-1.10, 2.63), (-1.12, 2.39),
-                    (-1.25, 2.31), (-1.47, 2.42)], (.202, .292, .329),
-              ["deep", "gunmetal", "blue2"])
-        arm_details(arm)
-    parts = [upper, arm]
-    if s < 0:
-        hand = Part("handL", (-1.32, 2.23, .205))
-        gauntlet(hand)
-        parts.append(hand)
-    return parts
+def shoulder(part,s):
+    # A single long diagonal main spaulder crosses a shorter forward guard. The free outer edge
+    # turns upward and backward; there is no concentric stacked cap around the joint.
+    lift=.034 if s<0 else -.022
+    # A broad cast saddle with a sloping leading cheek and stepped outer wall.
+    armor(part,[(3.59,s*1.177,-.156,.335,.265),(3.69,s*1.221,-.157,.445,.359),
+                (3.93,s*1.222,-.187,.485,.374),(4.105,s*1.188,-.217,.421,.302),
+                (4.209,s*1.157,-.260,.289,.215)],['iron','deep','blue','blue2'])
+    outline=[(.765,3.902,.156),(.853,4.082,.141),(1.085,4.209,-.063),(1.397,4.193,-.203),
+             (1.634,4.111,-.212),(1.728,3.973,-.097),(1.647,3.853,.159),
+             (1.311,3.791,.291),(1.000,3.815,.278)]
+    cast(part,s,[(x,y+lift,z) for x,y,z in outline],.122,(1.242,4.053+lift,.272),'blue2','deep')
+    outline=[(1.039,3.798,.222),(1.342,3.907,.257),(1.623,4.015,.043),
+             (1.739,3.953,-.111),(1.702,3.707,-.056),(1.521,3.578,.147),
+             (1.222,3.509,.237),(1.120,3.580,.227)]
+    cast(part,s,[(x,y+lift,z) for x,y,z in outline],.143,(1.408,3.751+lift,.372),'blue','gunmetal')
+    # High external points are short armored heat exchangers with squared ends.
+    armor(part,[(3.896,s*1.107,-.395,.198,.164),(4.166,s*1.183,-.442,.201,.154),
+                (4.327,s*1.245,-.475,.161,.127),(4.351,s*1.249,-.473,.140,.099)],['deep','gunmetal','edge'])
+    for k in range(4):
+        yy=4.026+k*.063
+        plate(part,mirrored([(1.087,yy),(1.306,yy+.037),(1.33,yy+.063),(1.103,yy+.038)],s),
+              (-.502,-.590,-.622),['iron','gunmetal','piston'])
+    skin=Skin(part)
+    skin.ribbon(mirrored([(1.069,4.088),(1.191,4.108),(1.320,4.075)],s),.028 if s<0 else .015,'bone',lift=.024)
+    for k in range(3):
+        xx=1.354+k*.060; yy=3.745+k*.021
+        skin.ribbon(mirrored([(xx,yy),(xx+.051,yy+.072)],s),.023,'iron',lift=.061)
+    thigh_joint(part,s*1.114,3.723,-.126,.40,.184)
 
+
+def build_arm(s):
+    upper=Part('armL' if s<0 else 'armR',(s*1.035,3.783,-.123)); shoulder(upper,s)
+    ex=s*1.306; ey=2.868; ez=-.070
+    piston(upper,(s*1.113,3.679,-.112),(ex,ey,ez),.143)
+    cast(upper,s,[(1.063,3.660,.028),(1.240,3.645,.044),(1.387,3.397,.018),(1.415,3.171,-.009),
+                  (1.299,2.986,.046),(1.183,3.143,.088)],.166,(1.251,3.356,.183),'deep','iron')
+    for j in range(2):
+        dx=.062*j
+        conduit(upper,(s*(1.010+dx),3.608,.067),(s*(1.024+dx),3.430,.202),
+                (s*(1.125+dx),3.125,.133),(s*(1.235+dx),2.948,.029),.025,'rubber')
+    piston(upper,(s*1.309,3.519,-.150),(s*1.389,2.973,-.087),.047)
+    lower=Part('elbowL' if s<0 else 'elbowR',(ex,ey,ez));thigh_joint(lower,ex,ey,ez,.377,.154)
+    shoulder_hardware(upper,s)
+    for dx in (-.080,.088):
+        piston(lower,(ex+dx,2.92,-.095),(ex+dx,2.66,.111),.065)
+    if s>0:
+        limb_shells(upper,lower,s); cannon(lower); return [upper,lower]
+    armor(lower,[(2.135,-1.316,.171,.118,.121),(2.276,-1.342,.133,.180,.173),
+                 (2.562,-1.371,.053,.215,.185),(2.791,-1.326,-.015,.183,.156)],
+          ['gunmetal','deep','gunmetal'])
+    # Near-side impact pauldron: a solid, raked knuckle shield with two converging machete-shaped chines.
+    cast(lower,-1,[(1.169,2.742,.194),(1.374,2.883,.090),(1.627,2.817,-.044),
+                   (1.664,2.659,-.006),(1.506,2.267,.192),(1.343,1.983,.304),
+                   (1.269,2.175,.305),(1.184,2.451,.282)],.173,(1.378,2.536,.409),'blue2','deep')
+    cast(lower,-1,[(1.449,2.781,.270),(1.693,2.922,-.055),(1.655,2.616,.063),
+                   (1.540,2.397,.219),(1.437,2.333,.297)],.075,(1.542,2.624,.302),'gunmetal','iron')
+    limb_shells(upper,lower,s)
+    broaden(lower,-1.33,-1.30,2.1,2.86,1.22,1.10)
+    hand=Part('handL',(-1.316,2.133,.176)); fist(hand)
+    broaden(hand,-1.31,-1.31,1.84,2.13,1.19,1.12)
+    return [upper,lower,hand]
+
+
+def cannon(part):
+    start=len(part.vertices)
+    center=1.37
+    # Breech, open fork and tungsten muzzle shoe have distinct silhouettes in perspective.
+    arch(part,1,[(1.305,2.833,-.231,.72),(1.322,2.794,-.070,1),(center,2.777,.198,1.20),
+                 (center,2.783,.535,1.27),(center,2.772,.720,1.04),(center,2.757,.784,.85)],
+         .242,.224,'deep')
+    arch(part,1,[(center,2.782,.563,1),(center,2.765,.779,1.03),(center,2.756,.908,.78)],.267,.186,'gunmetal')
+    for i in range(5):
+        z=.032+i*.097
+        arch(part,1,[(center,2.991,z,1),(center,3.012,z+.018,1),(center,3.001,z+.044,1)],.168,.039,'gunmetal')
+    for side in (-1,1):
+        dx=side*.144
+        arch(part,1,[(center+dx,2.785,.692,1.13),(center+dx,2.783,.890,1.0),
+                     (center+dx,2.757,1.356,1),(center+dx,2.757,1.552,.958)],.076,.105,'blue')
+        arch(part,1,[(center+dx,2.836,.718,1.13),(center+dx,2.834,.970,1),
+                     (center+dx,2.814,1.483,1)],.047,.031,'piston')
+        arch(part,1,[(center+side*.082,2.754,.842,1),(center+side*.082,2.757,1.398,1)],.013,.028,'brass')
+        conduit(part,(1.311+side*.156,2.819,-.156),(center+side*.316,2.563,.084),
+                (center+side*.318,2.535,.480),(center+side*.205,2.619,.722),.039)
+    # The muzzle is a hollow, chamfered rectangle. A recessed emitter sits behind it.
+    profile=[(1.390,.222,.145),(1.459,.254,.166),(1.593,.254,.166),(1.655,.223,.139),
+             (1.655,.161,.090),(1.601,.144,.077),(1.427,.135,.074)]
+    octagon=[(-.78,1),(.78,1),(1,.64),(1,-.60),(.73,-1),(-.73,-1),(-1,-.6),(-1,.64)]
+    offset=len(part.vertices)
+    for z,rx,ry in profile:
+        for x,y in octagon:
+            part.vertices.append((center+x*rx,2.757+y*ry,z));part.bevels.append(.43)
+    for j,c in enumerate(['gunmetal','blue','edge','piston','iron','gunmetal','iron']):
+        for i in range(8):
+            end=(i+1)%8;nextrow=(j+1)%len(profile)
+            part.faces.append((offset+j*8+i,offset+j*8+end,offset+nextrow*8+end,offset+nextrow*8+i))
+            face = ('gunmetal' if i in (0,4) else 'edge') if j==3 else c
+            part.colors.append(face)
+    arch(part,1,[(center,2.757,1.397,1),(center,2.757,1.431,1)],.128,.074,'iron')
+    arch(part,1,[(center,2.757,1.427,1),(center,2.757,1.437,1)],.061,.012,'rust')
+    # Upper and lower armor shoes straddle the dark mouth, separated by the return flange.
+    for side in (-1,1):
+        y=2.757+side*.135
+        arch(part,1,[(center,y,1.455,1.04),(center,y+side*.010,1.571,1.0),
+                     (center,y,1.669,.85)],.172,.028,'deep' if side>0 else 'gunmetal')
+    for sign in (-1,1):
+        xx=center+sign*.202
+        fastener(part,xx,2.788,1.656,.014)
+        strip_outline=[(xx-.020,2.699),(xx+.009,2.699),(xx+.021,2.706),(xx-.012,2.710)]
+        plate(part,strip_outline,(1.651,1.658,1.661),['rust','orange','orange'])
+    # Arm tilt makes the projecting rails visible even from the front.
+    for i in range(start,len(part.vertices)):
+        x,y,z=part.vertices[i];part.vertices[i]=(x+.21*max(0,z)/1.655,y,z)
+
+
+def fist(part):
+    armor(part,[(1.923,-1.291,.209,.147,.110),(2.013,-1.311,.204,.185,.134),
+                (2.135,-1.316,.177,.153,.127),(2.170,-1.315,.153,.111,.094)],
+          ['iron','gunmetal','deep'])
+    for i in range(4):
+        x=-1.450+i*.081; d=.019*abs(1.4-i)
+        joints=[Vector((x,2.046,.271)),Vector((x,1.924+d,.314)),Vector((x+.005,1.847+d,.242)),Vector((x+.011,1.871+d,.157))]
+        for a,b,r in zip(joints,joints[1:],[.049,.046,.039]):
+            spindle(part,a,b,[(0,r*.68),(.18,r),(.76,r),(.93,r*.72),(1,r*.61)],['iron','gunmetal','blue','piston'],sides=10)
+        rod(part,(x-.033,2.02,.302),(x+.032,2.02,.302),.031,'gunmetal')
+    piston(part,(-1.135,2.088,.180),(-1.118,1.988,.267),.057)
+    piston(part,(-1.118,1.988,.267),(-1.191,1.932,.259),.050)
 
 def build_leg(s):
-    leg = Part("legL" if s < 0 else "legR", (s * .50, 1.941, -.025))
-    x = s * .54
-    hinge(leg, s * .50, 1.91, -.015, .40, .197)
-    armor(leg, [(1.16, x, .035, .17, .157), (1.28, x, .014, .233, .213),
-                (1.66, s * .514, -.035, .304, .272), (1.81, s * .506, -.042, .278, .256),
-                (1.90, s * .50, -.037, .164, .173)], ["gunmetal", "blue", "edge", "deep"])
-    thigh = [(.323, 1.697), (.436, 1.811), (.678, 1.809), (.776, 1.635),
-             (.681, 1.362), (.472, 1.253), (.380, 1.384)]
-    plate(leg, mirrored(thigh, s), (.123, .211, .256), ["deep", "gunmetal", "blue"])
-    piston(leg, (s * .692, 1.727, -.090), (s * .684, 1.223, -.038), .065)
-    upper = leg
-    leg = Part("kneeL" if s < 0 else "kneeR", (x, 1.132, .044))
-    hinge(leg, x, 1.132, .044, .526, .193)
-    plate(leg, [(x - .178, 1.233), (x - .105, 1.307), (x + .128, 1.297),
-                (x + .194, 1.190), (x + .131, 1.057), (x, 1.009), (x - .163, 1.075)],
-          (.113, .238, .306), ["iron", "edge", "blue"])
-    armor(leg, [(.285, s * .582, -.030, .163, .142), (.401, s * .58, -.083, .212, .205),
-                (.75, s * .565, -.091, .263, .251), (.928, s * .553, -.050, .260, .244),
-                (1.058, x, -.015, .174, .149)], ["iron", "blue", "deep", "gunmetal"])
-    shin = [(.348, .973), (.47, 1.047), (.692, 1.023), (.764, .890),
-            (.688, .48), (.58, .382), (.477, .452), (.397, .709)]
-    plate(leg, mirrored(shin, s), (.052, .159, .215), ["deep", "edge", "blue"])
-    plate(leg, mirrored([(.488, .912), (.531, .926), (.560, .576), (.525, .549)], s),
-          (.208, .221, .224), ["rust", "rust", "orange"])
-    for dx in (-.129, .129):
-        piston(leg, (s * .58 + dx, .286, -.120), (x + dx, 1.052, -.203), .059)
-    hinge(leg, s * .582, .309, -.036, .387, .120)
-    # Broad articulated boots, with independent rubber sole and armored toe cap.
-    armor(leg, [(.00, s * .59, .113, .238, .389), (.038, s * .59, .107, .283, .433),
-                (.136, s * .59, .108, .282, .434), (.189, s * .589, .092, .255, .401)],
-          ["iron", "gunmetal", "iron"])
-    armor(leg, [(.131, s * .59, .13, .253, .395), (.188, s * .59, .133, .270, .401),
-                (.259, s * .59, .103, .256, .355), (.363, s * .586, -.026, .174, .215)],
-          ["deep", "blue", "edge"])
-    armor(leg, [(.166, s * .59, .388, .198, .112), (.197, s * .59, .386, .224, .129),
-                (.257, s * .59, .353, .192, .105)], ["gunmetal", "blue"])
-    leg_details(upper, leg, s)
-    return [upper, leg]
+    hx=s*.415; hy=2.276; hz=-.037
+    kx=s*.619; ky=1.285; kz=.179
+    thigh=Part('legL' if s<0 else 'legR',(hx,hy,hz));thigh_joint(thigh,hx,hy,hz,.335,.167)
+    piston(thigh,(hx,2.214,-.068),(kx,1.319,.113),.162)
+    cast(thigh,s,[(.284,2.220,.137),(.436,2.298,.196),(.663,2.215,.146),(.751,2.036,.115),
+                  (.693,1.797,.238),(.616,1.418,.346),(.497,1.498,.307),(.406,1.786,.228)],
+             .148,(.549,1.955,.395),'blue2','deep')
+    cast(thigh,s,[(.580,2.172,.271),(.757,2.112,.045),(.817,1.964,-.026),
+                  (.756,1.703,.128),(.673,1.574,.236),(.673,1.827,.297)],.09,
+             (.721,1.930,.249),'deep','gunmetal')
+    for i in range(2):
+        x=.579+i*.069
+        piston(thigh,(s*x,2.135,-.153),(s*(x+.088),1.394,-.041),.045-i*.004)
+        conduit(thigh,(s*(x-.193),2.185,-.190),(s*(x-.180),1.995,-.294),
+                (s*(x-.090),1.586,-.253),(s*(x+.005),1.337,.014),.024)
+    calf=Part('kneeL' if s<0 else 'kneeR',(kx,ky,kz));thigh_joint(calf,kx,ky,kz,.352,.141)
+    # The knee is a projecting prow with swept side cheeks. Leave the round axle under its armor.
+    cast(calf,s,[(.463,1.382,.270),(.592,1.548,.273),(.723,1.465,.205),(.769,1.310,.203),
+                 (.699,1.197,.319),(.608,1.083,.388),(.515,1.160,.329)],.118,
+             (.612,1.330,.488),'blue2','gunmetal')
+    armor(calf,[(.302,s*.705,-.112,.105,.113),(.463,s*.690,-.146,.146,.146),
+                (.815,s*.666,-.139,.190,.173),(1.074,s*.647,-.051,.159,.156),
+                (1.210,s*.629,.107,.116,.122)],['iron','deep','gunmetal','iron'])
+    cast(calf,s,[(.471,1.091,.203),(.562,1.205,.327),(.684,1.162,.333),(.767,.970,.183),
+                 (.760,.737,.049),(.698,.412,.092),(.629,.307,.146),(.578,.575,.194)],.110,
+             (.616,.879,.329),'blue','deep')
+    # A rearward calf blade crosses the forward-leaning shin to make a hock-like silhouette.
+    cast(calf,s,[(.659,1.109,-.026),(.785,1.139,-.161),(.866,1.044,-.277),(.914,.902,-.342),
+                 (.810,.697,-.202),(.718,.510,-.115),(.704,.789,.001)],.098,
+             (.787,.882,-.077),'gunmetal','iron')
+    for i in range(2):
+        x=s*(.580+i*.156)
+        piston(calf,(x,.347,-.129),(x+s*.008,1.022,-.032),.048)
+        conduit(calf,(x,.402,-.174),(x,.602,-.382),(x+s*.031,.906,-.363),(x+s*.029,1.147,-.053),.019)
+    # Long split toe, open heel and projecting cleats rather than a flat human shoe.
+    thigh_joint(calf,s*.703,.284,-.085,.271,.085)
+    for offset in (-.105,.105):
+        xx=.711+offset
+        arch(calf,s,[(xx,.130,-.156,.91),(xx,.165,.070,1.0),(xx,.128,.241,1.15),
+                    (xx+offset*.20,.079,.498,.88),(xx+offset*.33,.054,.625,.36)],.088,.065,'gunmetal')
+        arch(calf,s,[(xx,.075,-.029,1.0),(xx,.056,.240,1.02),
+                    (xx+offset*.19,.043,.461,.88),(xx+offset*.3,.036,.565,.64)],.089,.036,'rubber')
+    arch(calf,s,[(.71,.164,-.421,.50),(.705,.145,-.300,.96),(.705,.105,-.162,1.0),(.705,.133,.071,1.03)],.154,.071,'iron')
+    cast(calf,s,[(.562,.317,.167),(.615,.428,.109),(.763,.384,.078),(.854,.231,.202),
+                 (.825,.143,.352),(.694,.108,.438),(.599,.177,.360)],.102,(.699,.243,.339),'blue2','gunmetal')
+    # Ground-bearing heel/shoe, formed instep and forward contact blocks.
+    armor(calf,[(.000,s*.706,-.124,.195,.268),(.041,s*.706,-.128,.221,.275),
+                (.146,s*.706,-.124,.226,.275),(.224,s*.704,-.102,.182,.239),
+                (.298,s*.704,-.088,.143,.161)],['rubber','iron','gunmetal','deep'])
+    armor(calf,[(.000,s*.707,.293,.177,.205),(.043,s*.708,.294,.206,.229),
+                (.130,s*.708,.282,.210,.217),(.218,s*.707,.223,.181,.177)],['rubber','gunmetal','deep'])
+    for sign in (-1,1):
+        piston(calf,(s*(.709+sign*.115),.148,-.206),(s*(.695+sign*.122),.514,-.121),.047)
+    limb_shells(thigh,calf,s,leg=True)
+    limb_hardware(thigh,calf,s)
+    bearing_cover(calf,s,.854,1.278,.147)
+    return [thigh,calf]
+
 
 def game_values(vector):
     x, y, z = vector
@@ -731,7 +866,42 @@ def packed(values):
     return base64.b64encode(values.tobytes()).decode("ascii")
 
 
-def export_part(obj, depsgraph, indices_by_name, palette):
+class AmbientVisibility:
+    """Short-range diffuse occlusion from all castings in the neutral assembly."""
+
+    def __init__(self, objects, depsgraph):
+        vertices, triangles = [], []
+        for obj in objects:
+            evaluated = obj.evaluated_get(depsgraph)
+            mesh = evaluated.to_mesh()
+            try:
+                offset = len(vertices)
+                mesh.calc_loop_triangles()
+                vertices.extend(evaluated.matrix_world @ vertex.co for vertex in mesh.vertices)
+                triangles.extend(tuple(offset + index for index in t.vertices) for t in mesh.loop_triangles)
+            finally:
+                evaluated.to_mesh_clear()
+        self.tree = BVHTree.FromPolygons(vertices, triangles, all_triangles=True)
+        self.rays = []
+        for i in range(12):
+            radius = ((i + .5) / 12) ** .5
+            angle = i * 2.39996323
+            self.rays.append((radius * cos(angle), radius * sin(angle), (1 - radius*radius) ** .5))
+
+    def sample(self, point, normal):
+        normal = normal.normalized()
+        tangent = normal.orthogonal().normalized()
+        bitangent = normal.cross(tangent)
+        origin = point + normal * .0028
+        total = 0
+        for x,y,z in self.rays:
+            direction = tangent*x + bitangent*y + normal*z
+            _, _, index, distance = self.tree.ray_cast(origin, direction, .23)
+            total += 1 if index is None else min(1, (distance/.23) ** .64)
+        return round(255*(.19 + .81*(total/len(self.rays)) ** 1.12))
+
+
+def export_part(obj, depsgraph, indices_by_name, palette, visibility):
     evaluated = obj.evaluated_get(depsgraph)
     mesh = evaluated.to_mesh()
     try:
@@ -752,6 +922,9 @@ def export_part(obj, depsgraph, indices_by_name, palette):
         smooth = [(normal_matrix @ corner.vector).normalized() for corner in mesh.corner_normals]
         normals = [oct_normal(normal) for normal in smooth]
         lookup, pos, norm, color, indices = {}, array('h'), array('b'), array('B'), array('H')
+        occlusion = array('B')
+        visibility_cache = {}
+        origin = evaluated.matrix_world.translation
         for t in mesh.loop_triangles:
             corners = list(zip(t.vertices, t.loops))
             coords = [quantized[vid] for vid, _ in corners]
@@ -770,10 +943,14 @@ def export_part(obj, depsgraph, indices_by_name, palette):
                 if key not in lookup:
                     lookup[key] = len(color)
                     pos.extend(quantized[vid]); norm.extend(normal); color.append(material)
+                    cache_key = (vid, normal)
+                    if cache_key not in visibility_cache:
+                        visibility_cache[cache_key] = visibility.sample(origin + vertices[vid], geometric if override else smooth[lid])
+                    occlusion.append(visibility_cache[cache_key])
                 indices.append(lookup[key])
         return {"name": obj.name, "pivot": game_values(evaluated.matrix_world.translation),
                 "parent": PARENTS.get(obj.name), "q": quantizer, "p": packed(pos), "n": packed(norm),
-                "c": packed(color), "i": packed(indices), "triangles":len(indices)//3}
+                "c": packed(color), "a": packed(occlusion), "i": packed(indices), "triangles":len(indices)//3}
     finally:
         evaluated.to_mesh_clear()
 
@@ -814,6 +991,9 @@ def main():
         bpy.ops.wm.read_factory_settings(use_empty=True)
         materials = create_materials()
         parts = [build_body(), build_head(), *build_arm(-1), *build_arm(1), *build_leg(-1), *build_leg(1)]
+        for part in parts:
+            part.vertices=[(x,y*1.05,z) for x,y,z in part.vertices]
+            part.pivot=(part.pivot[0],part.pivot[1]*1.05,part.pivot[2])
         objects = [part.as_blender_object(materials) for part in parts]
         bpy.context.view_layer.update()
         for child_name, parent_name in PARENTS.items():
@@ -821,6 +1001,13 @@ def main():
             world = child.matrix_world.copy()
             child.parent = parent
             child.matrix_world = world
+        bpy.context.view_layer.update()
+        socket = bpy.data.objects.new("muzzleSocket",None)
+        bpy.context.collection.objects.link(socket)
+        socket.empty_display_type = "PLAIN_AXES"
+        socket.empty_display_size = .08
+        socket.parent = bpy.data.objects["elbowR"]
+        socket.location = socket.parent.matrix_world.inverted() @ Vector(blender_axes(MUZZLE))
         bpy.context.view_layer.update()
         objects = [bpy.data.objects[name] for name in PART_NAMES]
         if args.blend:
@@ -830,7 +1017,8 @@ def main():
     palette = [material_hex(bpy.data.materials[name]) if name in bpy.data.materials else default
                for name, default in PALETTE.items()]
     depsgraph = bpy.context.evaluated_depsgraph_get()
-    parts = [export_part(obj, depsgraph, indices_by_name, palette) for obj in objects]
+    visibility = AmbientVisibility(objects, depsgraph)
+    parts = [export_part(obj, depsgraph, indices_by_name, palette, visibility) for obj in objects]
     finishes = []
     for name in indices_by_name:
         material = bpy.data.materials.get(name)
@@ -839,7 +1027,9 @@ def main():
         if shader and max(shader.inputs["Emission Color"].default_value[:3]) <= 0:
             values[2] = 0
         finishes.append([round(float(v),3) for v in values])
-    data = {"format": 2, "scale":4096, "palette": palette, "finishes": finishes, "parts": parts}
+    socket = bpy.data.objects.get("muzzleSocket")
+    muzzle_position = game_values(socket.matrix_world.translation) if socket else list(MUZZLE)
+    data = {"format": 2, "scale":4096, "palette": palette, "finishes": finishes, "parts": parts, "sockets": {"muzzle": {"parent": "elbowR", "position": muzzle_position}}}
     output = args.output / "jaeger-mesh.json"
     output.write_text(json.dumps(data, separators=(",", ":")) + "\n", encoding="utf-8")
     triangles = sum(part["triangles"] for part in data["parts"])
