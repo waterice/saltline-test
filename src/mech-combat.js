@@ -11,6 +11,8 @@ function createMechCombat(game, menus, startPlaying, changeState) {
   });
   const dimensions = { scale: rules.mechScale, height: 4.569 * rules.mechScale,
     radius: 1.1 * rules.mechScale, laneRadius: 1.16 * rules.mechScale, senseHeight: 2.9 * rules.mechScale };
+  const locomotion = createMechLocomotion(T, meshData, dimensions.scale,
+    (x, z, y) => game.physics.groundHeight(x, z, y));
 
   const menu = menus.root;
   const title = menu.querySelector('[data-s="title"]');
@@ -91,7 +93,7 @@ function createMechCombat(game, menus, startPlaying, changeState) {
   const neutralPose = { stride: 0, amplitude: 0, forward: 0, side: 0, turn: 0, fire: 0, pitch: 0, gunYaw: 0, look: 0 };
   const titlePose = { ...neutralPose, fire: 0.78, pitch: -0.10, gunYaw: 0.075 };
   const torsoEuler = new T.Euler(0, 0, 0, 'YXZ'), torsoRotation = new T.Quaternion();
-  const weightShift = makeVector(), soleMatrix = new T.Matrix4(), soles = {};
+  const weightShift = makeVector();
   const upperParts = ['body', 'armL', 'armR', 'head'];
   const ray = new T.Raycaster();
   const aim = makeVector(), chest = makeVector(), muzzle = makeVector(), screen = makeVector();
@@ -106,61 +108,36 @@ function createMechCombat(game, menus, startPlaying, changeState) {
 
   function collectRig(root) {
     const bones = Object.fromEntries(root.children.map(group => [group.name, group]));
-    for (const side of ['L', 'R']) bones['knee' + side] = root.getObjectByName('knee' + side);
+    for (const side of ['L', 'R']) for (const joint of ['knee', 'foot']) bones[joint + side] = root.getObjectByName(joint + side);
     return bones;
   }
 
-  function measureSole(knee) {
-    const geometry = knee.children.find(child => child.isMesh).geometry;
-    const p = geometry.attributes.position, y = geometry.boundingBox.min.y;
-    const bounds = { y, minX: Infinity, maxX: -Infinity, minZ: Infinity, maxZ: -Infinity };
-    for (let i = 0; i < p.count; i++) {
-      if (p.getY(i) > y + 0.025) continue;
-      const x = p.getX(i), z = p.getZ(i);
-      bounds.minX = Math.min(bounds.minX, x); bounds.maxX = Math.max(bounds.maxX, x);
-      bounds.minZ = Math.min(bounds.minZ, z); bounds.maxZ = Math.max(bounds.maxZ, z);
-    }
-    return bounds;
-  }
-
-  function plantFoot(leg, knee, sole, bindY, lift) {
-    leg.position.y = bindY;
-    leg.updateMatrix(); knee.updateMatrix();
-    const m = soleMatrix.multiplyMatrices(leg.matrix, knee.matrix).elements;
-    const low = m[13] + m[5] * sole.y + Math.min(m[1] * sole.minX, m[1] * sole.maxX)
-      + Math.min(m[9] * sole.minZ, m[9] * sole.maxZ);
-    leg.position.y += lift - low;
-  }
-
-  function poseMech(root, bones, pose) {
-    const swing = Math.sin(pose.stride), transfer = Math.cos(pose.stride) * pose.amplitude;
-    const advance = swing * pose.forward, sideStep = swing * pose.side;
-    const tilt = 0.062 + 0.035 * pose.forward + 0.015 * pose.fire;
-    const twist = -0.075 - 0.11 * pose.turn + 0.045 * advance;
-    const roll = -0.018 - 0.040 * pose.side - 0.022 * transfer;
+  function poseMech(root, bones, pose, gait = null) {
+    if (gait) locomotion.solve(gait);
+    else gait = locomotion.staticPose(root, bones);
+    const m = gait.motion, advance = m.arm;
+    pose.armSwing = advance;
+    const tilt = .055 + m.lean + .014 * pose.fire;
+    const twist = -.06 + m.twist + .035 * advance;
+    const roll = -.012 + m.bank - .015 * m.support;
     torsoRotation.setFromEuler(torsoEuler.set(tilt, twist, roll, 'YXZ'));
-    weightShift.set(0.026 + 0.030 * transfer, -0.026 - 0.020 * Math.abs(transfer), 0.025);
+    weightShift.copy(gait.pelvis);
     // The exported upper groups are siblings. Rotate their shoulder and neck
     // sockets around the same hip pivot to keep the armor assembled as it turns.
     for (const name of upperParts) {
       bones[name].position.copy(bind[name]).sub(hip).applyQuaternion(torsoRotation).add(hip).add(weightShift);
     }
     bones.body.quaternion.copy(torsoRotation);
-    bones.head.rotation.set(0.06 + pose.pitch * pose.fire * 0.35 - tilt * 0.5,
-      0.08 + pose.look + 0.20 * pose.turn - 0.027 * advance, 0.015 - roll * 0.6, 'YXZ');
-    bones.armL.rotation.set(-0.15 - 0.13 * advance, -0.09 + 0.032 * sideStep, -0.09, 'YXZ');
-    const gunPitch = -0.23 + 0.055 * advance;
+    bones.head.rotation.set(.05 + pose.pitch * pose.fire * .35 - tilt * .78,
+      .06 + pose.look - m.twist * .7, .012 - roll * .85, 'YXZ');
+    bones.armL.rotation.set(-.15 + .25 * advance, -.09 + .035 * m.side, -.09 - .02 * m.support, 'YXZ');
+    const gunPitch = -.23 - .065 * advance;
     bones.armR.rotation.set(gunPitch + (pose.pitch - gunPitch - tilt) * pose.fire,
       -0.045 + (pose.gunYaw - twist + 0.045) * pose.fire, 0.055 - roll * pose.fire, 'YXZ');
     bones.head.quaternion.premultiply(torsoRotation);
     bones.armL.quaternion.premultiply(torsoRotation);
     bones.armR.quaternion.premultiply(torsoRotation);
-    bones.legL.rotation.set(-0.115 + 0.25 * advance, -0.055, -0.028 + 0.19 * sideStep, 'YXZ');
-    bones.legR.rotation.set(-0.020 - 0.25 * advance, 0.055, 0.028 - 0.19 * sideStep, 'YXZ');
     animateMechRig(root, pose);
-    const lift = 0.055 * pose.amplitude;
-    plantFoot(bones.legL, bones.kneeL, soles.L, bind.legL.y, lift * Math.max(0, -swing));
-    plantFoot(bones.legR, bones.kneeR, soles.R, bind.legR.y, lift * Math.max(0, swing));
     root.updateMatrixWorld(true);
   }
 
@@ -210,6 +187,7 @@ function createMechCombat(game, menus, startPlaying, changeState) {
     const unit = {
       id, variantId: id, name: callsign, type: 'mech', root, pos: root.position, bones, pose: { ...neutralPose }, warning, hp: 0, armor: 0,
       alive: false, mode: 'patrol', home: makeVector(), goal: makeVector(), aimPoint: makeVector(), lastContact: makeVector(),
+      velocity: makeVector(), acceleration: makeVector(), angularVelocity: 0,
       tag, marker: {}, profile: profiles[id], hpBar: tag.querySelector('.hp i'), armorBar: tag.querySelector('.armor i'),
       readout: tag.querySelector('.mc-enemy-readout'), status: tag.querySelector('.mc-enemy-status'),
       path: [], waypoint: 0, repath: 0, step: 0, cooldown: 0, windup: 0, burst: 0, shotGap: 0,
@@ -217,6 +195,7 @@ function createMechCombat(game, menus, startPlaying, changeState) {
       damage(amount, hit, dir, part) { return takeHit(unit, amount, part); },
     };
     unit.shadow = attachShadow(root);
+    unit.gait = locomotion.create(root, bones);
     unit.stallOrigin = makeVector();
     root.visible = false;
     game.scene.add(root);
@@ -243,8 +222,6 @@ function createMechCombat(game, menus, startPlaying, changeState) {
       game.scene.add(model);
     }
     Object.freeze(dimensions);
-    // All eight kits share the same load-bearing legs and sole geometry.
-    for (const side of ['L', 'R']) soles[side] = measureSole(prefabs[0].getObjectByName('knee' + side));
     for (let i = 0; i < rules.enemies; i++) enemies.push(buildUnit(i));
     prepared = true;
   }
@@ -295,6 +272,9 @@ function createMechCombat(game, menus, startPlaying, changeState) {
   function resetUnit(unit, pos) {
     unit.home.copy(pos);
     unit.pos.copy(pos);
+    unit.velocity.set(0, 0, 0);
+    unit.acceleration.set(0, 0, 0);
+    unit.angularVelocity = 0;
     unit.goal.copy(pos);
     unit.stallOrigin.copy(pos);
     unit.lastContact.copy(pos);
@@ -313,7 +293,8 @@ function createMechCombat(game, menus, startPlaying, changeState) {
     unit.warning.visible = false;
     unit.tag.hidden = true;
     Object.assign(unit.pose, neutralPose, { stride: unit.step });
-    poseMech(unit.root, unit.bones, unit.pose);
+    locomotion.reset(unit.gait);
+    poseMech(unit.root, unit.bones, unit.pose, unit.gait);
     updateTagText(unit);
   }
 
@@ -704,9 +685,21 @@ function createMechCombat(game, menus, startPlaying, changeState) {
   }
 
   function turn(unit, heading, dt) {
+    if (dt <= 0) return;
     const yaw = unit.root.rotation.y;
+    if (unit.seesPlayer) {
+      // Let the hips lead a strafe slightly while the upper rig tracks the contact.
+      const sideSpeed = unit.velocity.x * Math.cos(heading) - unit.velocity.z * Math.sin(heading);
+      heading += T.MathUtils.clamp(sideSpeed * 0.18, -0.34, 0.34);
+    }
     const diff = Math.atan2(Math.sin(heading - yaw), Math.cos(heading - yaw));
-    unit.root.rotation.y += Math.max(-4.2 * dt, Math.min(4.2 * dt, diff));
+    const maxRate = unit.seesPlayer ? 3.65 : 2.85, response = unit.seesPlayer ? 16 : 12;
+    const desired = T.MathUtils.clamp(diff * 5.8, -maxRate, maxRate);
+    const rate = unit.angularVelocity + T.MathUtils.clamp(desired - unit.angularVelocity, -response * dt, response * dt);
+    let change = rate * dt;
+    if (change * diff > 0 && Math.abs(change) > Math.abs(diff)) change = diff;
+    unit.root.rotation.y += change;
+    unit.angularVelocity = change / dt;
   }
 
   function setMode(unit, value) {
@@ -786,63 +779,103 @@ function createMechCombat(game, menus, startPlaying, changeState) {
     unit.waypoint = 0;
   }
 
-  function walk(unit, dt) {
-    unit.repath -= dt;
-    if (unit.repath <= 0) chooseRoute(unit);
-    // At right-angle corners in the narrow pursuit lanes, reach the lane
-    // center before turning. A wide arrival radius clips the inside wall.
-    const arrival = 0.10;
-    while (unit.waypoint < unit.path.length &&
-      unit.pos.distanceToSquared(unit.path[unit.waypoint]) < arrival * arrival) unit.waypoint++;
-    const step = unit.path[unit.waypoint];
-    if (!step) return 0;
-    velocity.subVectors(step, unit.pos); velocity.y = 0;
-    if (velocity.lengthSq() < 0.001) return 0;
-    const dodging = elapsed - unit.hitTime < 1.0;
-    const speed = dodging ? 3.2 : unit.seesPlayer ? 2.35 : unit.spotted ? 2.65 : 1.55;
-    velocity.clampLength(0, speed * dt).multiplyScalar(1 / Math.max(dt, 0.001));
-    const routeX = velocity.x, routeZ = velocity.z;
+  function respectSpacing(unit, v) {
     for (const neighbor of enemies) {
       if (neighbor === unit || !neighbor.alive) continue;
       const dx = unit.pos.x - neighbor.pos.x, dz = unit.pos.z - neighbor.pos.z;
       const gap = Math.hypot(dx, dz);
-      if (gap > 0.01 && gap < 3.5) {
-        const closing = -(velocity.x * dx + velocity.z * dz) / gap;
-        const allowed = Math.max(0, (gap - 2.2) * 1.8);
-        if (closing > allowed) {
-          const brake = (closing - allowed) / gap;
-          velocity.x += dx * brake; velocity.z += dz * brake;
+      if (gap <= 0.01 || gap >= 4.1) continue;
+      const closing = -(v.x * dx + v.z * dz) / gap;
+      const excess = closing - Math.max(0, (gap - 2.2) * 1.8);
+      if (excess > 0) { v.x += dx * excess / gap; v.z += dz * excess / gap; }
+    }
+  }
+
+  function walk(unit, dt) {
+    if (dt <= 0) return unit.velocity.length();
+    unit.repath -= dt;
+    if (unit.repath <= 0) {
+      chooseRoute(unit);
+      const [first, second] = unit.path;
+      if (second) {
+        // A replan starts at the nearest grid center, sometimes behind a unit
+        // already on that same corridor. Don't make it retrace the last step.
+        const ax = second.x - first.x, az = second.z - first.z;
+        const px = unit.pos.x - first.x, pz = unit.pos.z - first.z;
+        if (px * ax + pz * az >= 0 && Math.abs(px * az - pz * ax) < .14 * Math.hypot(ax, az)) unit.waypoint++;
+      }
+    }
+    let step = unit.path[unit.waypoint];
+    while (step && Math.hypot(step.x - unit.pos.x, step.z - unit.pos.z) < .10) step = unit.path[++unit.waypoint];
+    const dodging = elapsed - unit.hitTime < 1.0;
+    const braking = 7.8;
+    let routeX = 0, routeZ = 0, speed = 0;
+    if (step) {
+      const dx = step.x - unit.pos.x, dz = step.z - unit.pos.z, distance = Math.hypot(dx, dz);
+      routeX = dx / distance; routeZ = dz / distance;
+      const yaw = unit.root.rotation.y, forward = routeX * Math.sin(yaw) + routeZ * Math.cos(yaw);
+      speed = dodging ? 3.2 : unit.seesPlayer ? 2.35 : unit.spotted ? 2.65 : 1.55;
+      // A loaded hip covers less ground sideways and backwards than forwards.
+      const lateral = 1 - Math.abs(forward);
+      speed *= 1 - lateral * (dodging ? .18 : .31) - Math.max(0, -forward) * .28;
+      const next = unit.path[unit.waypoint + 1];
+      let exitSpeed = 0;
+      if (next) {
+        const nx = next.x - step.x, nz = next.z - step.z;
+        const alignment = (routeX * nx + routeZ * nz) / Math.max(.001, Math.hypot(nx, nz));
+        exitSpeed = speed * Math.max(0, .28 + .72 * alignment);
+      }
+      // Budget braking distance before the intersection, including the final post.
+      speed = Math.min(speed, Math.sqrt(exitSpeed * exitSpeed + 2 * braking * Math.max(0, distance - .055)));
+    }
+    const previous = unit.velocity;
+    velocity.set(routeX * speed, 0, routeZ * speed).sub(previous);
+    const acceleration = velocity.dot(previous) < 0 ? braking : dodging ? 7.4 : 4.8;
+    velocity.clampLength(0, acceleration * dt).add(previous);
+    respectSpacing(unit, velocity);
+    if (velocity.lengthSq() > 0) {
+      nextPoint.copy(unit.pos).addScaledVector(velocity, dt);
+      if (!fits(nextPoint.x, nextPoint.z)) {
+        // Adjacent valid grid centers can still graze a bollard between them.
+        // Project along the obstacle with the existing swept capsule solver.
+        nextPoint.copy(unit.pos);
+        game.physics.moveCapsule(nextPoint, velocity, dt, dimensions.laneRadius + .0003, dimensions.height, true);
+        velocity.set((nextPoint.x - unit.pos.x) / dt, 0, (nextPoint.z - unit.pos.z) / dt);
+        respectSpacing(unit, velocity);
+        nextPoint.copy(unit.pos).addScaledVector(velocity, dt);
+        if (!fits(nextPoint.x, nextPoint.z)) {
+          // A baked grid edge can also forbid empty space: fall back to the lane.
+          const along = Math.max(0, Math.min(speed, velocity.x * routeX + velocity.z * routeZ));
+          velocity.set(routeX * along, 0, routeZ * along);
+          respectSpacing(unit, velocity);
+          nextPoint.copy(unit.pos).addScaledVector(velocity, dt);
+          if (!fits(nextPoint.x, nextPoint.z)) { velocity.set(0, 0, 0); unit.repath = Math.min(unit.repath, .20); }
         }
       }
     }
-    nextPoint.copy(unit.pos).addScaledVector(velocity, dt);
-    if (!game.physics.nav.isWalkable(nextPoint.x, nextPoint.z)) {
-      velocity.set(routeX, 0, routeZ);
-      nextPoint.copy(unit.pos).addScaledVector(velocity, dt);
-      if (!game.physics.nav.isWalkable(nextPoint.x, nextPoint.z)) { unit.repath = 0; return 0; }
-    }
-    if (!unit.seesPlayer) turn(unit, Math.atan2(velocity.x, velocity.z), dt);
     velocity.y = -2;
     const oldX = unit.pos.x, oldZ = unit.pos.z;
     game.physics.moveCapsule(unit.pos, velocity, dt, dimensions.radius, dimensions.height, true);
-    const moved = Math.hypot(unit.pos.x - oldX, unit.pos.z - oldZ);
-    unit.step += moved * 2.8;
-    unit.stallCheck -= dt;
-    if (unit.stallCheck <= 0) {
+    // Measure the resolved root. A wall or another unit can absorb part of the intent.
+    velocity.set((unit.pos.x - oldX) / dt, 0, (unit.pos.z - oldZ) / dt);
+    unit.acceleration.subVectors(velocity, previous).multiplyScalar(1 / dt);
+    previous.copy(velocity);
+    const actualSpeed = previous.length();
+    if (!unit.seesPlayer) turn(unit, step ? Math.atan2(routeX, routeZ) : unit.root.rotation.y, dt);
+    unit.step += actualSpeed * dt * 2.8;
+    if (step) unit.stallCheck -= dt;
+    if (step && unit.stallCheck <= 0) {
       if (unit.stallOrigin.distanceToSquared(unit.pos) < 0.035) {
         unit.flank *= -1;
         unit.repath = 0;
       }
       unit.stallOrigin.copy(unit.pos); unit.stallCheck = 0.55;
     }
-    return moved / Math.max(dt, 0.001);
+    return actualSpeed;
   }
 
   function attack(unit, dt) {
     unit.cooldown -= dt;
-    if (unit.seesPlayer) {
-      turn(unit, Math.atan2(unit.lastContact.x - unit.pos.x, unit.lastContact.z - unit.pos.z), dt);
-    }
     if (!unit.seesPlayer || unit.distance > 40) {
       unit.burst = 0;
       setMode(unit, unit.spotted ? 'chase' : 'patrol');
@@ -898,7 +931,7 @@ function createMechCombat(game, menus, startPlaying, changeState) {
     const fromX = unit.pos.x, fromZ = unit.pos.z, fromYaw = unit.root.rotation.y;
     sense(unit, dt);
     unit.stepRate = walk(unit, dt);
-    attack(unit, dt);
+    if (unit.seesPlayer) turn(unit, Math.atan2(unit.lastContact.x - unit.pos.x, unit.lastContact.z - unit.pos.z), dt);
     unit.strideWeight += (Math.min(1, unit.stepRate / 2.35) - unit.strideWeight) * (1 - Math.exp(-12 * dt));
     const pose = unit.pose, yaw = unit.root.rotation.y;
     const speedScale = 1 / Math.max(dt * 2.35, 0.001), blend = 1 - Math.exp(-9 * dt);
@@ -919,7 +952,11 @@ function createMechCombat(game, menus, startPlaying, changeState) {
       pose.gunYaw = clamp(Math.atan2(Math.sin(angle), Math.cos(angle)), -0.5, 0.5);
       pose.pitch = clamp(Math.atan2(muzzle.y - target.y, Math.hypot(x, z)), -0.4, 0.45);
     }
-    poseMech(unit.root, unit.bones, pose);
+    locomotion.update(unit.gait, unit.velocity, unit.acceleration, unit.angularVelocity, dt);
+    poseMech(unit.root, unit.bones, pose, unit.gait);
+    // Shoot from the pose drawn this frame, after the torso/arm inertia and
+    // collision-aware turn have moved the muzzle into its final position.
+    attack(unit, dt);
   }
 
   function renderHud() {

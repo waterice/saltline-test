@@ -33,6 +33,7 @@ def main():
     mesh = json.dumps(json.loads(args.mesh.read_text()), separators=(",", ":"))
     combat = replace_once((ROOT / "src/mech-combat.js").read_text(), "__JAEGER_MESH__", mesh)
     visual = (ROOT / "src/mech-model.js").read_text()
+    locomotion = (ROOT / "src/mech-locomotion.js").read_text()
     style = (ROOT / "src/mech-ui.css").read_text()
     source = replace_once(source, "</style>", style + "\n</style>")
     source = replace_once(source, "<title>几猫3A大作</title>", """<title>断潮 · 港区围歼 | Saltline</title>
@@ -41,7 +42,7 @@ def main():
     source = replace_once(source, 'id="boot-msg">正在载入几猫港区', 'id="boot-msg">正在载入四号泊位')
     source = replace_once(source, 'data-s="title" aria-label="几猫"', 'data-s="title" aria-label="断潮 · 港区围歼"')
     # Bind title, pause and results to the existing input and game-state controller.
-    source = replace_once(source, 'function mM(i){', visual + '\n' + combat + '\nfunction mM(i){')
+    source = replace_once(source, 'function mM(i){', visual + '\n' + locomotion + '\n' + combat + '\nfunction mM(i){')
     source = replace_once(source, 'l=pM(i,{deploy(){', '''l=pM(i,{
         mechDeploy(){ combat.launch() }, mechHome(){ combat.home() }, deploy(){''')
     source = replace_once(source, 'restart(){a(i.audio,"resume"),r.requestLock(),c.retries++',

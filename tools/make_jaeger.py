@@ -20,7 +20,7 @@ from pathlib import Path
 
 import bpy
 import bmesh
-from mathutils import Vector
+from mathutils import Matrix, Vector
 from mathutils.bvhtree import BVHTree
 
 
@@ -37,7 +37,8 @@ FINISHES = {
     "blue2": ("#69818d", .47, .44, 0), "soot": ("#333a3c", .77, .39, 0),
 }
 PALETTE = {name: values[0] for name, values in FINISHES.items()}
-PARENTS = {"elbowL": "armL", "elbowR": "armR", "kneeL": "legL", "kneeR": "legR", "handL": "elbowL"}
+PARENTS = {"elbowL": "armL", "elbowR": "armR", "kneeL": "legL", "kneeR": "legR", "handL": "elbowL",
+           "footL": "kneeL", "footR": "kneeR"}
 PART_NAMES = ("body", "head", "armL", "armR", "legL", "legR", *PARENTS)
 ROOT = Path(__file__).resolve().parents[1]
 MUZZLE = (1.58, 2.757*1.05, 1.655)
@@ -63,10 +64,18 @@ def add_shop_finish(material, shader, name, rgb, roughness):
     shader.location = (400, 40)
     tree.nodes.get("Material Output").location = (740, 40)
     texture = node("ShaderNodeTexCoord", "Machining coordinates", -1250, 40)
+    # A separately articulated casting keeps the grain coordinates of the
+    # assembly it was machined in. Other parts have a zero offset.
+    offset = node("ShaderNodeAttribute", "Original casting origin", -1480, -235)
+    offset.attribute_name = "casting_grain_offset"
+    coords = node("ShaderNodeVectorMath", "Casting coordinates", -1160, -95)
+    coords.operation = "ADD"
+    link(texture.outputs["Object"], coords.inputs[0])
+    link(offset.outputs["Vector"], coords.inputs[1])
     stain = node("ShaderNodeTexNoise", "Oxide and workshop residue", -1000, 270)
     stain.inputs["Scale"].default_value = 5.2
     stain.inputs["Detail"].default_value = 3.5
-    link(texture.outputs["Object"], stain.inputs["Vector"])
+    link(coords.outputs[0], stain.inputs["Vector"])
     mottling = node("ShaderNodeValToRGB", "Uneven service finish", -730, 275)
     low, high = mottling.color_ramp.elements
     low.position, high.position = .24, .76
@@ -83,10 +92,10 @@ def add_shop_finish(material, shader, name, rgb, roughness):
         stretch = node("ShaderNodeVectorMath", "Polished shaft striations", -1000, -180)
         stretch.operation = "MULTIPLY"
         stretch.inputs[1].default_value = (1.4, 1.4, .11)
-        link(texture.outputs["Object"], stretch.inputs[0])
+        link(coords.outputs[0], stretch.inputs[0])
         link(stretch.outputs[0], grain.inputs["Vector"])
     else:
-        link(texture.outputs["Object"], grain.inputs["Vector"])
+        link(coords.outputs[0], grain.inputs["Vector"])
     bump = node("ShaderNodeBump", "Submillimetre casting relief", -135, -215)
     bump.inputs["Strength"].default_value = .20 if name != "piston" else .13
     bump.inputs["Distance"].default_value = .0024
@@ -661,9 +670,11 @@ def limb_hardware(upper,lower,s):
     for i in range(2):
         dx=(-.095,.095)[i]
         piston(lower,(s*(.710+dx),.166,-.292),(s*(.676+dx),.792,-.203),.057)
+    cleat_start=len(lower.vertices)
     for k in range(3):
         z=-.230+k*.117
         arch(lower,s,[(.71,.075,z,1),(.71,.078,z+.043,1)],.228,.038,'gunmetal')
+    return range(cleat_start,len(lower.vertices))
 
 
 def load_cradle(body):
@@ -1048,7 +1059,8 @@ def build_leg(s):
         x=s*(.580+i*.156)
         piston(calf,(x,.347,-.129),(x+s*.008,1.022,-.032),.048)
         conduit(calf,(x,.402,-.174),(x,.602,-.382),(x+s*.031,.906,-.363),(x+s*.029,1.147,-.053),.019)
-    # Long split toe, open heel and projecting cleats rather than a flat human shoe.
+    # Mark complete footwear shells before applying the common rolled edges.
+    shoe_start=len(calf.vertices)
     thigh_joint(calf,s*.703,.284,-.085,.271,.085)
     for offset in (-.105,.105):
         xx=.711+offset
@@ -1065,13 +1077,49 @@ def build_leg(s):
                 (.298,s*.704,-.088,.143,.161)],['rubber','iron','gunmetal','deep'])
     armor(calf,[(.000,s*.707,.293,.177,.205),(.043,s*.708,.294,.206,.229),
                 (.130,s*.708,.282,.210,.217),(.218,s*.707,.223,.181,.177)],['rubber','gunmetal','deep'])
+    shoe_vertices=range(shoe_start,len(calf.vertices))
     for sign in (-1,1):
         piston(calf,(s*(.709+sign*.115),.148,-.206),(s*(.695+sign*.122),.514,-.121),.047)
     limb_shells(thigh,calf,s,leg=True)
-    limb_hardware(thigh,calf,s)
+    cleat_vertices=limb_hardware(thigh,calf,s)
+    calf.foot_vertices=[*shoe_vertices,*cleat_vertices]
     bearing_cover(calf,s,.854,1.278,.147)
     shin_service(thigh,calf,s)
     return [thigh,calf]
+
+
+def detach_foot(knee, source_vertices):
+    """Split complete boot castings after evaluating the shared bevel and normals."""
+    side = knee.name[-1]
+    shoe_group = knee.vertex_groups.new(name="Foot shell")
+    shoe_group.add(source_vertices, 1, "REPLACE")
+    bpy.ops.object.select_all(action="DESELECT")
+    knee.select_set(True)
+    bpy.context.view_layer.objects.active = knee
+    # The bevel's overlap limit is computed on the complete factory casting.
+    # Splitting first would change its amount on every sole edge.
+    for modifier in list(knee.modifiers):
+        bpy.ops.object.modifier_apply(modifier=modifier.name)
+    knee.vertex_groups.active_index = knee.vertex_groups["Foot shell"].index
+    bpy.ops.object.mode_set(mode="EDIT")
+    bpy.ops.mesh.select_all(action="DESELECT")
+    bpy.ops.object.vertex_group_select()
+    bpy.ops.mesh.separate(type="SELECTED")
+    bpy.ops.object.mode_set(mode="OBJECT")
+    foot = next(obj for obj in bpy.context.selected_objects if obj != knee)
+    foot.name = foot.data.name = "foot" + side
+    for obj in (knee, foot):
+        obj.vertex_groups.remove(obj.vertex_groups["Foot shell"])
+    # The existing lateral axle after the shin's width/depth adjustment. Snap
+    # its offset on the same millimetre grid as the exported parent pivot.
+    sign = -1 if side == "L" else 1
+    axle = Vector(blender_axes((sign*.7026, .284*1.05, -.085*1.08)))
+    offset = Vector(tuple(round(v,3) for v in (axle-knee.location)))
+    foot.data.transform(Matrix.Translation(-offset))
+    foot.location += offset
+    grain = foot.data.attributes.new("casting_grain_offset","FLOAT_VECTOR","POINT")
+    grain.data.foreach_set("vector", list(offset)*len(foot.data.vertices))
+    foot.data.update()
 
 
 def game_values(vector):
@@ -1243,6 +1291,12 @@ def main():
             part.vertices=[(x,y*1.05,z) for x,y,z in part.vertices]
             part.pivot=(part.pivot[0],part.pivot[1]*1.05,part.pivot[2])
         objects = [part.as_blender_object(materials) for part in parts]
+        bpy.context.view_layer.update()
+        for part in parts:
+            if part.name in ("kneeL", "kneeR"):
+                detach_foot(bpy.data.objects[part.name], part.foot_vertices)
+        bpy.ops.object.select_all(action="DESELECT")
+        bpy.context.view_layer.objects.active = None
         bpy.context.view_layer.update()
         for child_name, parent_name in PARENTS.items():
             child, parent = bpy.data.objects[child_name], bpy.data.objects[parent_name]

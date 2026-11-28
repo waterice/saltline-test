@@ -1,4 +1,4 @@
-// The eleven imported castings, wear textures and shader program are shared by
+// The thirteen imported castings, wear textures and shader program are shared by
 // the whole squad. Each kit adds one small combined mesh per equipped joint.
 const mechPrefabCache = new WeakMap();
 const mechRigCache = new WeakMap();
@@ -268,7 +268,7 @@ function makeMechChassis(THREE, meshData) {
     const mesh = new THREE.Mesh(geometry);
     mesh.castShadow = mesh.receiveShadow = true;
     const major = /^(body|head|arm[LR]|leg[LR])$/.test(part.name) ? part.name
-      : part.name.startsWith('knee') ? 'leg' + part.name.slice(-1) : 'arm' + part.name.slice(-1);
+      : /^(knee|foot)/.test(part.name) ? 'leg' + part.name.slice(-1) : 'arm' + part.name.slice(-1);
     mesh.userData.mechPart = group.userData.mechPart = major;
     mesh.name = part.name + ' casting';
     group.add(mesh);
@@ -767,17 +767,14 @@ function animateMechRig(root, parameters) {
   let joints = mechRigCache.get(root);
   if (!joints) {
     joints = {};
-    for (const name of ['elbowL', 'elbowR', 'kneeL', 'kneeR', 'handL']) joints[name] = root.getObjectByName(name);
+    for (const name of ['elbowL', 'elbowR', 'handL']) joints[name] = root.getObjectByName(name);
     mechRigCache.set(root, joints);
   }
   const phase = parameters.stride || 0;
   const amplitude = Math.min(1, Math.max(0, parameters.amplitude || 0));
   const fire = Math.min(1, Math.max(0, parameters.fire || 0));
-  const swing = Math.sin(phase);
-  // Keep some tension in the stance. Knees lift only during the returning
-  // step, while the gun arm remains a stable firing platform.
-  joints.kneeL.rotation.x = .075 + amplitude * (.045 + .30 * Math.max(0, -swing));
-  joints.kneeR.rotation.x = .085 + amplitude * (.045 + .30 * Math.max(0, swing));
+  const swing = parameters.armSwing ?? Math.sin(phase);
+  // Free arm follows the actual feet; the weapon arm stays braced for fire.
   joints.elbowL.rotation.x = -.19 - amplitude * (.055 + .14 * Math.max(0, swing));
   joints.elbowL.rotation.z = -.045;
   joints.elbowR.rotation.x = -.055 - amplitude * .035 * Math.max(0, -swing) - fire * .04;
