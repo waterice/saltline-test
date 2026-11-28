@@ -48,6 +48,78 @@ def linear(value):
     return value / 12.92 if value <= 0.04045 else ((value + 0.055) / 1.055) ** 2.4
 
 
+def add_shop_finish(material, shader, name, rgb, roughness):
+    """Broken edge enamel and fine tooling grain, in object space and real model units."""
+    if name in {"heat", "core", "visor", "glass"}:
+        return
+    tree = material.node_tree
+    link = tree.links.new
+    def node(kind, label, x, y):
+        item = tree.nodes.new(kind)
+        item.label = label
+        item.location = (x, y)
+        return item
+
+    shader.location = (400, 40)
+    tree.nodes.get("Material Output").location = (740, 40)
+    texture = node("ShaderNodeTexCoord", "Machining coordinates", -1250, 40)
+    stain = node("ShaderNodeTexNoise", "Oxide and workshop residue", -1000, 270)
+    stain.inputs["Scale"].default_value = 5.2
+    stain.inputs["Detail"].default_value = 3.5
+    link(texture.outputs["Object"], stain.inputs["Vector"])
+    mottling = node("ShaderNodeValToRGB", "Uneven service finish", -730, 275)
+    low, high = mottling.color_ramp.elements
+    low.position, high.position = .24, .76
+    low.color = (*[v * (.47 if name in {"iron","gunmetal","soot"} else .76) for v in rgb], 1)
+    high.color = (*[min(1, v * 1.15) for v in rgb], 1)
+    link(stain.outputs["Fac"], mottling.inputs["Fac"])
+    link(mottling.outputs["Color"], shader.inputs["Base Color"])
+
+    grain = node("ShaderNodeTexNoise", "Cast stipple / brushed grain", -750, -190)
+    grain.inputs["Scale"].default_value = 155
+    grain.inputs["Detail"].default_value = 2.6
+    grain.inputs["Roughness"].default_value = .66
+    if name == "piston":
+        stretch = node("ShaderNodeVectorMath", "Polished shaft striations", -1000, -180)
+        stretch.operation = "MULTIPLY"
+        stretch.inputs[1].default_value = (1.4, 1.4, .11)
+        link(texture.outputs["Object"], stretch.inputs[0])
+        link(stretch.outputs[0], grain.inputs["Vector"])
+    else:
+        link(texture.outputs["Object"], grain.inputs["Vector"])
+    bump = node("ShaderNodeBump", "Submillimetre casting relief", -135, -215)
+    bump.inputs["Strength"].default_value = .20 if name != "piston" else .13
+    bump.inputs["Distance"].default_value = .0024
+    link(grain.outputs["Fac"], bump.inputs["Height"])
+    link(bump.outputs["Normal"], shader.inputs["Normal"])
+    rough = node("ShaderNodeMapRange", "Oil / dry-surface roughness", -150, 0)
+    rough.inputs["From Min"].default_value = .28
+    rough.inputs["From Max"].default_value = .74
+    rough.inputs["To Min"].default_value = max(.16, roughness - .14)
+    rough.inputs["To Max"].default_value = min(.94, roughness + .20)
+    link(stain.outputs["Fac"], rough.inputs["Value"])
+    link(rough.outputs["Result"], shader.inputs["Roughness"])
+
+    if name in {"deep", "blue", "blue2", "bone", "ivory", "orange"}:
+        geometry = node("ShaderNodeNewGeometry", "Exposed convex edges", -1000, 640)
+        edge = node("ShaderNodeMapRange", "Handling wear", -730, 640)
+        edge.inputs["From Min"].default_value, edge.inputs["From Max"].default_value = .53, .68
+        link(geometry.outputs["Pointiness"], edge.inputs["Value"])
+        chip = node("ShaderNodeMapRange", "Interrupt edge with chips", -480, 485)
+        chip.inputs["From Min"].default_value, chip.inputs["From Max"].default_value = .49, .64
+        chip.inputs["To Max"].default_value = .57
+        link(grain.outputs["Fac"], chip.inputs["Value"])
+        mask = node("ShaderNodeMath", "Scuffed corners", -255, 560)
+        mask.operation = "MULTIPLY"
+        link(edge.outputs["Result"], mask.inputs[0])
+        link(chip.outputs["Result"], mask.inputs[1])
+        exposed = node("ShaderNodeMixRGB", "Exposed undercoat", 45, 305)
+        exposed.inputs[2].default_value = (.20, .195, .17, 1)
+        link(mask.outputs[0], exposed.inputs[0])
+        link(mottling.outputs["Color"], exposed.inputs[1])
+        link(exposed.outputs[0], shader.inputs["Base Color"])
+
+
 def create_materials():
     materials = []
     for name, color in PALETTE.items():
@@ -63,6 +135,7 @@ def create_materials():
         if name in ("heat", "core", "visor"):
             shader.inputs["Emission Color"].default_value = (*rgb, 1)
             shader.inputs["Emission Strength"].default_value = FINISHES[name][3]
+        add_shop_finish(material, shader, name, rgb, roughness=FINISHES[name][1])
         materials.append(material)
     return materials
 
@@ -200,8 +273,13 @@ def spindle(part, start, end, profile, colors, *, sides=18, cap=None):
 
 
 def piston(part, start, end, r):
-    spindle(part, start, end, [(0, r * .85), (.09, r), (.55, r), (.59, r * .66),
-                                (1, r * .66)], ["iron", "gunmetal", "edge", "piston"], sides=12)
+    # Barrel, detachable gland nut, dark wiper and polished rod. The abrupt
+    # step at the wiper leaves a readable annular gap even when seen side-on.
+    spindle(part, start, end,
+            [(0,r*.78),(.065,r),(.12,r),(.145,r*.93),(.49,r*.93),(.51,r*1.03),
+             (.575,r*1.03),(.59,r*.75),(.615,r*.75),(.615,r*.53),(.67,r*.53),(1,r*.53)],
+            ["iron","gunmetal","brass","gunmetal","iron","edge","gunmetal","rubber","iron","soot","piston"],
+            sides=12)
 
 
 def mirrored(outline, sign):
@@ -330,6 +408,81 @@ class Skin:
         self.part.shell(points,[[finish]*4 for _ in range(len(points)-1)],[finish,finish])
 
 
+def service_hatch(skin, outline, finish):
+    """Seat a removable curved lid below a raised rim, with a continuous drain channel."""
+    cx = sum(x for x, _ in outline) / len(outline)
+    cy = sum(y for _, y in outline) / len(outline)
+    contour = []
+    for (x,y), (u,v) in zip(outline, outline[1:] + outline[:1]):
+        count = max(1, int(((u-x)**2 + (v-y)**2)**.5 / .065))
+        contour.extend((x+(u-x)*i/count, y+(v-y)*i/count) for i in range(count))
+    rings = []
+    for scale, level in [(1,-.005),(1,.015),(.961,.043),(.872,.043),(.857,.009),(.781,.009),(.760,.029)]:
+        ring = []
+        for x,y in contour:
+            px, py = cx + (x-cx)*scale, cy + (y-cy)*scale
+            z = skin.depth(px,py)
+            if z is None:
+                return
+            ring.append((px,py,z+level))
+        rings.append(ring)
+    part = skin.part
+    top = len(part.vertices) + len(contour)*(len(rings)-1)
+    part.shell(rings, [[color]*len(contour) for color in ("iron","gunmetal","deep","gunmetal","rubber","edge")],
+               ["iron",finish])
+    part.faces.pop()
+    part.colors.pop()
+    apex = len(part.vertices)
+    part.vertices.append((cx, cy, skin.depth(cx,cy)+.030))
+    part.bevels.append(0)
+    for i in range(len(contour)):
+        part.faces.append((top+i, top+(i+1)%len(contour), apex))
+        part.colors.append(finish)
+
+
+def lid_hinge(skin, a, b):
+    """Two ears and a middle knuckle ride on one visible retaining pin."""
+    za, zb = skin.depth(*a), skin.depth(*b)
+    if za is None or zb is None:
+        return
+    start = Vector((*a, za+.038))
+    end = Vector((*b, zb+.038))
+    rod(skin.part,start,end,.019,"piston",sides=8)
+    for first,last in [(.05,.29),(.34,.66),(.71,.95)]:
+        p,q=start.lerp(end,first),start.lerp(end,last)
+        spindle(skin.part,p,q,[(0,.025),(.13,.029),(.87,.029),(1,.025)],
+                ["iron","gunmetal","edge"],sides=10)
+
+
+def cartridge(part, center, axis, radius, depth, bolt_count=0):
+    """Blind bearing cartridge with a rubber lip, inner race and recessed hex drive."""
+    center, axis = Vector(center), Vector(axis).normalized()
+    end = center + axis*depth
+    spindle(part,center,end,
+            [(0,radius*.90),(.12,radius),(.43,radius),(.52,radius*.96),(.52,radius*.79),
+             (.73,radius*.79),(.81,radius*.73),(.81,radius*.64),(.59,radius*.62),
+             (.59,radius*.48),(.82,radius*.47),(.92,radius*.41)],
+            ["iron","gunmetal","deep","gunmetal","piston",
+             "gunmetal","edge","rubber","rubber","gunmetal","piston"],sides=20,cap="gunmetal")
+    spindle(part,center+depth*.89*axis,end,
+            [(0,radius*.32),(.69,radius*.32),(.95,radius*.28),(.95,radius*.19),(.55,radius*.16)],
+            ["iron","gunmetal","piston","iron"],sides=6,cap="iron")
+    if bolt_count:
+        u=axis.orthogonal().normalized()
+        v=axis.cross(u)
+        for i in range(bolt_count):
+            theta=(i+.5)*2*pi/bolt_count
+            base=center + (u*cos(theta)+v*sin(theta))*(radius*.89) + axis*(depth*.51)
+            spindle(part,base,base+axis*depth*.11,[(0,radius*.083),(.62,radius*.084),(1,radius*.065)],
+                    ["iron","piston"],sides=6,cap="gunmetal")
+
+
+def service_coupler(part, start, end, r):
+    spindle(part,start,end,[(0,r*.78),(.10,r),(.39,r),(.44,r*.72),(.61,r*.72),
+                            (.66,r*.89),(.86,r*.89),(1,r*.63)],
+            ["iron","brass","gunmetal","soot","gunmetal","gunmetal","iron"],sides=8)
+
+
 def hull_facets(part):
     p=Skin(part)
     front=[[(.126,3.826),(.331,3.968),(.631,3.959),(.490,3.834),(.253,3.700),(.160,3.728)],
@@ -337,19 +490,21 @@ def hull_facets(part):
            [(.178,3.640),(.294,3.703),(.369,3.598),(.339,3.485),(.220,3.390),(.162,3.403)],
            [(.407,3.531),(.665,3.677),(.723,3.663),(.644,3.552),(.459,3.432),(.371,3.428)]]
     for s in (-1,1):
-        for outline,finish in zip(front,['deep','blue2','blue','gunmetal']):
-            p.panel(mirrored(outline,s),finish,gap=.011,lift=.038)
+        for index,(outline,finish) in enumerate(zip(front,['deep','blue2','blue','gunmetal'])):
+            if index == 1:
+                service_hatch(p,mirrored(outline,s),'blue2')
+            else:
+                p.panel(mirrored(outline,s),finish,gap=.011,lift=.038)
         # Deep asymmetric clavicular intakes, and real metal vanes standing proud of their recesses.
         duct=[(.302,3.848),(.437,3.925),(.534,3.933),(.429,3.846),(.321,3.787)]
         p.panel(mirrored(duct,s),'iron',gap=.012,lift=.058)
         for i in range(4):
             x=.350+i*.034; y=3.831+i*.023
             p.ribbon(mirrored([(x-.009,y-.003),(x+.018,y+.030)],s),.010,'edge',lift=.068)
-        p.ribbon(mirrored([(.423,3.615),(.642,3.745),(.757,3.783)],s),.022 if s<0 else .013,
-                 'bone' if s<0 else 'gunmetal',lift=.056)
-        for i in range(3):
-            x=.557+i*.036; y=3.703+i*.020
-            p.ribbon(mirrored([(x,y),(x+.015,y+.011)],s),.009,'ivory',lift=.059)
+        lid_hinge(p,(s*.403,3.677),(s*.541,3.753))
+        latch=[(.674,3.776),(.710,3.803),(.740,3.791),(.708,3.761),(.680,3.752)]
+        p.panel(mirrored(latch,s),'gunmetal',lift=.050,gap=.004)
+        p.ribbon(mirrored([(.684,3.770),(.715,3.791)],s),.012,'ivory',lift=.058)
     # Nested spine around the deep core. Each of the two rails is a continuous piece.
     for s in (-1,1):
         p.ribbon(mirrored([(.106,3.755),(.126,3.575),(.107,3.429),(.057,3.358)],s),.014,'gunmetal',lift=.019)
@@ -551,6 +706,97 @@ def bearing_cover(part,s,x,y,z):
     part.bevel=.57;part.shell(rings,[['iron']*8,['gunmetal']*8],['gunmetal','deep']);part.bevel=0
     for dx,dz in [(.084,-.056),(-.073,.099)]:
         spindle(part,(s*(x+.013),y+dx,z+dz),(s*(x+.022),y+dx,z+dz),[(0,.017),(1,.013)],['gunmetal'],sides=6,cap='piston')
+    cartridge(part, (s*(x+.012),y,z), (s,0,0), .150, .061, 6)
+    cartridge(part, (s*.438,y,z+.03), (-s,0,0), .108, .027)
+
+
+def trunk_actuators(body):
+    """Two inclined load jacks terminate in bearings on the rib cage and pelvic rail."""
+    skin=Skin(body)
+    for sign in (-1,1):
+        x0,y0=sign*.308,2.552
+        x1,y1=sign*.535,3.226
+        surface0,surface1=skin.depth(x0,y0),skin.depth(x1,y1)
+        # Clear the curved abdominal castings along the full stroke. Each foot
+        # is then built from that casting out to the actual cylinder centreline.
+        clearance=.066
+        for i in range(1,12):
+            t=i/12
+            z=skin.depth(x0+(x1-x0)*t,y0+(y1-y0)*t)
+            if z is not None:
+                clearance=max(clearance,z-((1-t)*surface0+t*surface1)+.065)
+        a=Vector((x0,y0,surface0+clearance))
+        b=Vector((x1,y1,surface1+clearance))
+        piston(body,a.lerp(b,.07),a.lerp(b,.94),.065)
+        for pivot,surface,orient in [(a,surface0,1),(b,surface1,-1)]:
+            x,y,z=pivot
+            tab=[(x-sign*.079,y-.035*orient),(x-sign*.077,y+.084*orient),
+                 (x+sign*.026,y+.139*orient),(x+sign*.090,y+.078*orient),
+                 (x+sign*.090,y-.049*orient),(x+sign*.026,y-.094*orient)]
+            plate(body,tab,(surface-.018,z-.049,z-.023),["iron","gunmetal","deep"])
+            cartridge(body,(x,y,z-.028),(0,0,1),.065,.070)
+        # A hose with crimped ferrules returns from the gland to the low manifold.
+        hose_root=a.lerp(b,.18)+Vector((sign*.070,0,.005))
+        hose_top=a.lerp(b,.56)+Vector((sign*.063,0,.010))
+        conduit(body,hose_root,hose_root+Vector((sign*.11,.10,-.04)),
+                hose_top+Vector((sign*.070,-.095,-.025)),hose_top,.016,"rubber",2)
+        for port in (hose_root,hose_top):
+            service_coupler(body,port-Vector((sign*.040,0,0)),port+Vector((sign*.024,0,0)),.028)
+
+    # A removable grate shields the hot spine. The two slim retaining rails
+    # enter the adjacent cast jaws and its openings reveal the original core.
+    for x in (-.072,.072):
+        rod(body,(x,3.464,.470),(x,3.839,.460),.012,"gunmetal")
+    for i in range(5):
+        y=3.485+i*.075
+        rod(body,(-.072,y,.469),(.072,y+.026,.467),.009,"gunmetal",sides=6)
+
+    # Each dorsal cooling cassette has an open dark well behind overlapping
+    # blades. Paired edge runners carry it into the original rear nacelles.
+    for sign in (-1,1):
+        frame=[(.346,3.126),(.408,3.082),(.646,3.110),(.686,3.180),
+               (.684,3.626),(.631,3.692),(.400,3.661),(.345,3.590)]
+        plate(body,mirrored(frame,sign),(-.530,-.650,-.664),["iron","gunmetal","rubber"])
+        for i in range(5):
+            y=3.151+i*.093
+            blade=[(.378,y+.013),(.637,y+.042),(.651,y+.088),(.392,y+.060)]
+            plate(body,mirrored(blade,sign),(-.653,-.681,-.701),["iron","piston","gunmetal"])
+        for x,y in [(.377,3.146),(.642,3.594)]:
+            fastener(body,sign*x,y,-.667,.021,facing=-1)
+    # Separate vertebral slide shoes nest over one narrower rail. The
+    # shadow gap remains open at every step instead of becoming a solid box.
+    armor(body,[(2.54,0,-.415,.082,.107),(3.10,0,-.470,.114,.099),
+                (3.62,0,-.484,.141,.094)],["iron","gunmetal"])
+    for i in range(6):
+        y=2.58+i*.175
+        w=.118+i*.013
+        z=-.536-i*.012
+        shoe=[(-w,y+.120),(-w*.81,y+.158),(w*.81,y+.158),(w,y+.120),
+              (w*.91,y+.054),(.028,y+.011),(-.028,y+.011),(-w*.91,y+.054)]
+        plate(body,shoe,(z+.075,z+.018,z-.024),["iron","gunmetal","deep" if i%2 else "blue"])
+        fastener(body,0,y+.105,z-.027,.018,facing=-1)
+
+
+def shin_service(upper,lower,sign):
+    thigh=Skin(upper)
+    service_hatch(thigh,mirrored([(.423,2.079),(.486,2.184),(.558,2.172),(.635,2.079),
+                                  (.582,1.976),(.487,1.937),(.426,2.002)],sign),"blue")
+    lid_hinge(thigh,(sign*.444,2.025),(sign*.482,1.982))
+    cartridge(upper,(sign*.535,2.258,-.045),(sign,0,0),.108,.088,4)
+    skin=Skin(lower)
+    service_hatch(skin,mirrored([(.575,.944),(.622,1.042),(.695,.970),(.705,.884),
+                                 (.658,.767),(.611,.750),(.579,.838)],sign),"deep")
+    # Outboard transfer link on the shin. The trailing hard line feeds a
+    # flexible loop with enough bend radius next to the knee pivot.
+    a=(sign*.754,.775,.006)
+    b=(sign*.842,1.217,.129)
+    piston(lower,a,b,.040)
+    cartridge(lower,(sign*.753,.776,.006),(sign,0,0),.056,.047)
+    rod(lower,(sign*.788,.648,-.018),(sign*.849,1.014,.042),.012,"piston")
+    p=(sign*.849,1.014,.042)
+    q=(sign*.890,1.242,.105)
+    conduit(lower,p,(sign*.915,1.066,-.031),(sign*.925,1.190,.026),q,.014,"rubber")
+    service_coupler(lower,(sign*.843,.987,.037),(sign*.854,1.038,.047),.021)
 
 
 def build_body():
@@ -615,6 +861,7 @@ def build_body():
             ['gunmetal','piston','iron','gunmetal'])
     load_cradle(body)
     trunk_hardware(body)
+    trunk_actuators(body)
     return body
 
 
@@ -823,6 +1070,7 @@ def build_leg(s):
     limb_shells(thigh,calf,s,leg=True)
     limb_hardware(thigh,calf,s)
     bearing_cover(calf,s,.854,1.278,.147)
+    shin_service(thigh,calf,s)
     return [thigh,calf]
 
 
