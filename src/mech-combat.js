@@ -6,7 +6,7 @@ function createMechCombat(game, menus, startPlaying, changeState) {
   const rules = Object.freeze({
     enemies: 8, duration: 180, playerHP: 100, playerArmor: 100, enemyHP: 150, enemyArmor: 50,
     damage: 34, headMultiplier: 3, limbMultiplier: 0.75, armorFraction: 0.5,
-    magazine: 30, reserve: 90, rpm: 600, reload: 2.3, enemyDamage: 12, windup: 0.85,
+    magazine: 30, reserve: 90, rpm: 600, reload: 2.3, enemyDamage: 12, windup: 0.26,
   });
 
   const menu = menus.root;
@@ -79,48 +79,15 @@ function createMechCombat(game, menus, startPlaying, changeState) {
   let titleFade = 0;
   let preview, prefab, shadowTemplate, lanes;
   let hudTimer = 0;
-  let nextAttack = 0;
+  const radioContact = makeVector();
+  let radioTime = -Infinity;
   const bodyPivotY = meshData.parts.find(part => part.name === 'body').pivot[1];
   const ray = new T.Raycaster();
   const aim = makeVector(), chest = makeVector(), muzzle = makeVector(), screen = makeVector();
   const velocity = makeVector(), endpoint = makeVector(), direction = makeVector(), nextPoint = makeVector();
 
   function buildModel() {
-    const palette = meshData.palette.map(hex => new T.Color(hex));
-    const fill = makeVector(-0.45, 0.85, 0.6).normalize();
-    const material = new T.MeshStandardMaterial({ roughness: 0.64, metalness: 0.22, vertexColors: true });
-    // Preserve painted plate and lens colors even when the sun sits behind the machine.
-    material.onBeforeCompile = shader => {
-      shader.fragmentShader = shader.fragmentShader.replace('#include <emissivemap_fragment>',
-        '#include <emissivemap_fragment>\n totalEmissiveRadiance += vColor.rgb * 0.58;');
-    };
-    const root = new T.Group();
-    for (const part of meshData.parts) {
-      const positions = [], colors = [];
-      const a = makeVector(), b = makeVector(), c = makeVector();
-      for (let i = 0; i < part.indices.length; i += 3) {
-        a.fromArray(part.positions, part.indices[i] * 3);
-        b.fromArray(part.positions, part.indices[i + 1] * 3);
-        c.fromArray(part.positions, part.indices[i + 2] * 3);
-        positions.push(a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z);
-        const materialId = part.materials[i / 3];
-        const shade = materialId >= 10 ? 2.8 : 0.80 + 0.32 * Math.max(0, b.sub(a).cross(c.sub(a)).normalize().dot(fill));
-        const color = palette[materialId];
-        for (let corner = 0; corner < 3; corner++) colors.push(color.r * shade, color.g * shade, color.b * shade);
-      }
-      const geometry = new T.BufferGeometry();
-      geometry.setAttribute('position', new T.Float32BufferAttribute(positions, 3));
-      geometry.setAttribute('color', new T.Float32BufferAttribute(colors, 3));
-      geometry.computeVertexNormals();
-      geometry.computeBoundingSphere();
-      const mesh = new T.Mesh(geometry, material);
-      mesh.name = part.name;
-      mesh.castShadow = true;
-      mesh.receiveShadow = true;
-      mesh.position.fromArray(part.pivot);
-      root.add(mesh);
-    }
-    return root;
+    return createMechModel(T, meshData);
   }
 
   function attachShadow(root) {
@@ -156,8 +123,7 @@ function createMechCombat(game, menus, startPlaying, changeState) {
     warning.name = 'charge light';
     warning.visible = false;
     warning.raycast = () => {};
-    bones.armR.add(warning);
-    warning.position.set(0.327, -1.008, 0.831);
+    root.getObjectByName('muzzleSocket').add(warning);
     const tag = document.createElement('div');
     tag.className = 'mc-enemy';
     tag.hidden = true;
@@ -168,14 +134,13 @@ function createMechCombat(game, menus, startPlaying, changeState) {
     labels.append(tag);
     const unit = {
       id, name: callsign, type: 'mech', root, pos: root.position, bones, warning, hp: 0, armor: 0,
-      alive: false, mode: 'patrol', home: makeVector(), goal: makeVector(), aimPoint: makeVector(),
+      alive: false, mode: 'patrol', home: makeVector(), goal: makeVector(), aimPoint: makeVector(), lastContact: makeVector(),
       tag, hpBar: tag.querySelector('.hp i'), armorBar: tag.querySelector('.armor i'),
       readout: tag.querySelector('.mc-enemy-readout'), status: tag.querySelector('.mc-enemy-status'),
       path: [], waypoint: 0, repath: 0, step: 0, cooldown: 0, windup: 0, burst: 0, shotGap: 0,
       spotted: false, seesPlayer: false, distance: 0, sense: 0, wreckAge: 0,
       damage(amount, hit, dir, part) { return takeHit(unit, amount, part); },
     };
-    for (const mesh of root.children) mesh.userData.mechPart = mesh.name;
     unit.shadow = attachShadow(root);
     unit.stallOrigin = makeVector();
     root.visible = false;
@@ -215,13 +180,17 @@ function createMechCombat(game, menus, startPlaying, changeState) {
     unit.pos.copy(pos);
     unit.goal.copy(pos);
     unit.stallOrigin.copy(pos);
-    unit.stallCheck = 0.8;
+    unit.lastContact.copy(pos);
+    unit.stallCheck = 0.55;
     unit.root.rotation.set(0, Math.atan2(game.player.pos.x - pos.x, game.player.pos.z - pos.z), 0);
     for (const bone of Object.values(unit.bones)) bone.rotation.set(0, 0, 0);
+    unit.bones.body.position.y = bodyPivotY;
+    animateMechRig(unit.root, { stride: 0, amplitude: 0, fire: 0 });
     Object.assign(unit, { hp: rules.enemyHP, armor: rules.enemyArmor, alive: true, mode: 'patrol',
       path: [], waypoint: 0, repath: 0, step: unit.id * 0.6,
-      cooldown: 3 + unit.id * 0.43, windup: 0, burst: 0, shotGap: 0, spotted: false,
-      seesPlayer: false, sense: 0, distance: 0, wreckAge: 0 });
+      cooldown: 0.14 + (unit.id % 5) * 0.065, windup: 0, burst: 0, shotGap: 0, spotted: false,
+      seesPlayer: false, sense: 0, distance: 0, wreckAge: 0, contactTime: -Infinity,
+      hitTime: -Infinity, searchUntil: 0, burstCount: 0, flank: unit.id % 2 ? -1 : 1, stepRate: 0, strideWeight: 0 });
     unit.root.visible = true;
     unit.shadow.visible = true;
     unit.status.textContent = '';
@@ -269,7 +238,7 @@ function createMechCombat(game, menus, startPlaying, changeState) {
       return best;
     }
 
-    function path(start, end) {
+    function path(start, end, completeOnly = false) {
       const first = nearest(start), target = nearest(end);
       if (first < 0) return [];
       parents.fill(-1);
@@ -280,7 +249,7 @@ function createMechCombat(game, menus, startPlaying, changeState) {
         const node = queue[read++];
         const d = (xAt(node) - end.x) ** 2 + (zAt(node) - end.z) ** 2;
         if (d < distance) { distance = d; closest = node; }
-        if (node === target) break;
+        if (node === target) { closest = node; break; }
         // The outside ring is blocked in the upstream grid.
         for (const n of [node - w, node + w, node - 1, node + 1]) {
           if (!valid[n] || parents[n] !== -1) continue;
@@ -288,6 +257,7 @@ function createMechCombat(game, menus, startPlaying, changeState) {
           queue[write++] = n;
         }
       }
+      if (completeOnly && closest !== target) return [];
       const route = [];
       for (let n = closest; n !== first; n = parents[n]) route.push(n);
       route.push(first);
@@ -300,7 +270,37 @@ function createMechCombat(game, menus, startPlaying, changeState) {
       }
       return points;
     }
-    return { path };
+    function maneuver(start, desired, target) {
+      // Select a reachable firing position inside this unit's actual lane. In
+      // narrow aisles where a broad sidestep is impossible, take a forward or
+      // reverse step instead of leaving the unit motionless at the wall.
+      const first = nearest(start);
+      if (first < 0) return [];
+      parents.fill(-1);
+      parents[first] = first; queue[0] = first;
+      let read = 0, write = 1, best = first, bestScore = -Infinity;
+      const toX = desired.x - start.x, toZ = desired.z - start.z;
+      const preferred = Math.max(0.01, Math.hypot(toX, toZ));
+      while (read < write) {
+        const node = queue[read++];
+        const x = xAt(node), z = zAt(node);
+        const dx = x - start.x, dz = z - start.z;
+        const travel = Math.hypot(dx, dz);
+        if (travel > 7.6) continue;
+        if (travel >= 2.3 && Math.hypot(x - target.x, z - target.z) >= 4.2) {
+          const progress = (dx * toX + dz * toZ) / preferred;
+          const miss = Math.hypot(x - desired.x, z - desired.z);
+          const score = progress - 0.72 * miss - 0.75 * Math.abs(travel - 5.2);
+          if (score > bestScore) { bestScore = score; best = node; }
+        }
+        for (const n of [node - w, node + w, node - 1, node + 1]) {
+          if (!valid[n] || parents[n] !== -1) continue;
+          parents[n] = node; queue[write++] = n;
+        }
+      }
+      return path(start, makeVector(xAt(best), start.y, zAt(best)));
+    }
+    return { path, maneuver };
   }
 
   function placement(seed, used) {
@@ -310,7 +310,8 @@ function createMechCombat(game, menus, startPlaying, changeState) {
         const angle = 2 * Math.PI * i / samples;
         const x = seed[0] + radius * Math.cos(angle), z = seed[1] + radius * Math.sin(angle);
         if (!fits(x, z) || used.some(p => Math.hypot(x - p.x, z - p.z) < 3.8)) continue;
-        return makeVector(x, game.physics.groundHeight(x, z, 0.4), z);
+        const p = makeVector(x, game.physics.groundHeight(x, z, 0.4), z);
+        if (lanes.path(game.player.pos, p, true).length) return p;
       }
     }
     throw new Error('No walkable mech entrance near ' + seed);
@@ -326,7 +327,7 @@ function createMechCombat(game, menus, startPlaying, changeState) {
     state.armor = rules.playerArmor;
     state.timeLeft = rules.duration;
     elapsed = 0;
-    nextAttack = 2.8;
+    radioTime = -Infinity;
     hudTimer = 0;
     game.audio.resume?.();
     game.input.requestLock();
@@ -341,7 +342,10 @@ function createMechCombat(game, menus, startPlaying, changeState) {
     game.hud.setMarkers([]);
     game.hud.setPrompt(null);
     lanes ??= createLanes();
-    const seeds = [[-22.85, 7.2], [-14.65, 4.85], [-6, 17], [12, 16], [21, 6], [19, -16], [9, -21], [-12, -21]];
+    // Both entrances and the central lanes must connect at a heavy mech's full
+    // width. The northern pockets behind the warehouse fit only the player.
+    const seeds = [[-22.85, 7.2], [-14.65, 4.85], [-6, 17], [12, 16],
+      [18.75, 9.75], [18.75, 18.75], [4.75, 25.25], [-14.75, 25.25]];
     const used = [];
     enemies.forEach((unit, i) => { const p = placement(seeds[i], used); used.push(p); resetUnit(unit, p); });
     const first = enemies[0];
@@ -381,7 +385,15 @@ function createMechCombat(game, menus, startPlaying, changeState) {
     const saved = reduceDamage(raw, unit.armor, part === 'leg');
     unit.armor -= saved;
     unit.hp = Math.max(0, unit.hp - raw + saved);
-    unit.spotted = true;
+    if (elapsed - unit.hitTime > 0.9) {
+      unit.flank *= -1;
+      unit.repath = 0;
+      // A fresh hit interrupts the long burst recovery, never the visible windup.
+      unit.cooldown = Math.min(unit.cooldown, 0.055);
+    }
+    unit.hitTime = elapsed;
+    unit.sense = 0;
+    remember(unit, game.player.pos, elapsed);
     updateTagText(unit);
     if (unit.hp > 0) return false;
     unit.alive = false;
@@ -422,9 +434,14 @@ function createMechCombat(game, menus, startPlaying, changeState) {
   function fire(unit) {
     unit.warning.getWorldPosition(muzzle);
     const player = game.player;
-    const far = Math.max(0, unit.distance - 10) * 0.022;
-    const spread = 0.52 + far + Math.min(player.speed, 4) * 0.07;
-    aim.copy(unit.aimPoint);
+    // Track against the current pose for each round. The small lead makes
+    // continuous motion readable; direction changes and cover still evade fire.
+    const lead = Math.min(0.12, unit.distance / 260);
+    aim.copy(player.pos).addScaledVector(player.vel, lead);
+    aim.y = player.pos.y + (player.crouching ? 0.72 : 1.10);
+    unit.aimPoint.copy(aim);
+    const spread = 0.91 + Math.max(0, unit.distance - 9) * 0.025 +
+      Math.min(player.speed, 6) * 0.095 + unit.stepRate * 0.16;
     aim.x += (game.rng() - 0.5) * 2 * spread;
     aim.z += (game.rng() - 0.5) * 2 * spread;
     aim.y += (game.rng() - 0.5) * 1.85 * spread;
@@ -442,7 +459,7 @@ function createMechCombat(game, menus, startPlaying, changeState) {
   function turn(unit, heading, dt) {
     const yaw = unit.root.rotation.y;
     const diff = Math.atan2(Math.sin(heading - yaw), Math.cos(heading - yaw));
-    unit.root.rotation.y += Math.max(-1.9 * dt, Math.min(1.9 * dt, diff));
+    unit.root.rotation.y += Math.max(-4.2 * dt, Math.min(4.2 * dt, diff));
   }
 
   function setMode(unit, value) {
@@ -453,73 +470,189 @@ function createMechCombat(game, menus, startPlaying, changeState) {
     unit.warning.visible = value === 'charge' || value === 'burst';
   }
 
+  function remember(unit, point, timestamp) {
+    if (!unit.spotted || unit.lastContact.distanceToSquared(point) > 20) {
+      unit.repath = 0; unit.searchUntil = 0;
+    }
+    unit.spotted = true;
+    unit.lastContact.copy(point);
+    unit.contactTime = timestamp;
+  }
+
   function sense(unit, dt) {
     unit.sense -= dt;
     if (unit.sense > 0) return;
-    unit.sense = 0.14 + unit.id * 0.006;
+    unit.sense = 0.07 + (unit.id % 3) * 0.008;
     chest.copy(unit.pos); chest.y += 2.9;
     unit.distance = chest.distanceTo(game.player.eye);
-    unit.seesPlayer = unit.distance < 58 && game.physics.lineOfSight(chest, game.player.eye);
-    if ((unit.seesPlayer && unit.distance < 36) || elapsed > 27 + unit.id * 3 || state.kills >= 4) unit.spotted = true;
+    const previouslyVisible = unit.seesPlayer;
+    unit.seesPlayer = unit.distance < 57 && game.physics.lineOfSight(chest, game.player.eye);
+    if (unit.seesPlayer) {
+      remember(unit, game.player.pos, elapsed);
+      radioContact.copy(game.player.pos); radioTime = elapsed;
+      if (!previouslyVisible) {
+        unit.cooldown = Math.min(unit.cooldown, 0.17 + (unit.id % 3) * 0.055);
+        unit.repath = 0;
+      }
+    } else {
+      if (previouslyVisible) unit.repath = 0;
+      // Other units can share an observed position. Behind solid cover they
+      // search that last report, never a continuously sampled hidden player.
+      if (radioTime > unit.contactTime + 0.55 && elapsed - radioTime < 4) {
+        remember(unit, radioContact, radioTime);
+      } else if (elapsed - unit.contactTime > 13) unit.spotted = false;
+    }
   }
 
+  game.events.on('weapon:fire', event => {
+    if (!state.active || state.phase !== 'playing') return;
+    const origin = event.origin || game.player.pos;
+    for (const unit of enemies) {
+      if (unit.alive && !unit.seesPlayer && unit.pos.distanceToSquared(origin) < 23 ** 2) {
+        remember(unit, origin, elapsed);
+      }
+    }
+  });
+
   function patrolGoal(unit) {
+    const center = unit.spotted ? unit.lastContact : unit.home;
     for (let i = 0; i < 10; i++) {
-      const p = game.physics.nav.randomPoint(unit.home, 7);
+      const p = game.physics.nav.randomPoint(center, 7);
       if (fits(p.x, p.z) && p.distanceToSquared(unit.pos) > 3) return p;
     }
-    return unit.home;
+    return center;
+  }
+
+  function chooseRoute(unit) {
+    if (unit.seesPlayer) {
+      const target = unit.lastContact;
+      let dx = target.x - unit.pos.x, dz = target.z - unit.pos.z;
+      const dist = Math.max(0.01, Math.hypot(dx, dz));
+      dx /= dist; dz /= dist;
+      const range = 6.2 + (unit.id % 3) * 2;
+      const push = Math.max(-4, Math.min(5.5, (dist - range) * 0.92));
+      const side = unit.flank * (elapsed - unit.hitTime < 1.3 ? 5.6 : 3.8);
+      unit.goal.set(unit.pos.x + dx * push - dz * side, unit.pos.y, unit.pos.z + dz * push + dx * side);
+      unit.path = lanes.maneuver(unit.pos, unit.goal, target);
+      unit.flank *= -1;
+      unit.repath = 1.95 + game.rng() * 0.7;
+    } else {
+      const investigate = unit.spotted && elapsed >= unit.searchUntil &&
+        unit.pos.distanceToSquared(unit.lastContact) > 3.2 ** 2;
+      if (investigate) {
+        unit.goal.copy(unit.lastContact);
+        // Offset approaches so the squad does not queue at a single doorway.
+        if (unit.id % 3) {
+          unit.goal.x += unit.flank * 2.7;
+          unit.goal.z += (unit.id % 3 - 1) * 2.7;
+        }
+        unit.path = lanes.path(unit.pos, unit.goal);
+        const end = unit.path[unit.path.length - 1];
+        if (!end || (end.distanceToSquared(unit.goal) > 3.2 ** 2 && end.distanceToSquared(unit.pos) < 2.2 ** 2)) {
+          // A player can slip into narrower gaps. Search neighboring clear
+          // lanes for a sightline instead of repathing to the same dead end.
+          unit.searchUntil = elapsed + 4 + game.rng() * 2;
+        }
+      }
+      if (!investigate || elapsed < unit.searchUntil) {
+        unit.goal.copy(patrolGoal(unit));
+        unit.path = lanes.maneuver(unit.pos, unit.goal, unit.lastContact);
+      }
+      unit.repath = unit.spotted ? 1.5 + game.rng() * 0.5 : 2.8;
+    }
+    unit.waypoint = 0;
   }
 
   function walk(unit, dt) {
-    const nav = game.physics.nav;
     unit.repath -= dt;
-    if (unit.repath <= 0) {
-      unit.repath = 1.25 + 0.12 * unit.id;
-      if (unit.spotted) unit.goal.copy(game.player.pos);
-      else if (!unit.path.length || unit.waypoint >= unit.path.length || unit.pos.distanceToSquared(unit.goal) < 2) {
-        unit.goal.copy(patrolGoal(unit));
-      }
-      unit.path = lanes.path(unit.pos, unit.goal);
-      unit.waypoint = 0;
-    }
+    if (unit.repath <= 0 || !unit.path.length) chooseRoute(unit);
+    // At right-angle corners in the narrow pursuit lanes, reach the lane
+    // center before turning. A wide arrival radius clips the inside wall.
+    const arrival = unit.seesPlayer ? 0.38 : 0.10;
     while (unit.waypoint < unit.path.length &&
-      unit.pos.distanceToSquared(unit.path[unit.waypoint]) < 0.15) unit.waypoint++;
+      unit.pos.distanceToSquared(unit.path[unit.waypoint]) < arrival * arrival) unit.waypoint++;
     const step = unit.path[unit.waypoint];
-    if (!step) return false;
+    if (!step) { unit.repath = 0; return 0; }
     velocity.subVectors(step, unit.pos); velocity.y = 0;
-    if (velocity.lengthSq() < 0.02) return;
-    velocity.normalize().multiplyScalar(unit.spotted ? 1.9 : 0.85);
+    if (velocity.lengthSq() < 0.001) return 0;
+    const dodging = elapsed - unit.hitTime < 1.0;
+    const speed = dodging ? 3.2 : unit.seesPlayer ? 2.35 : unit.spotted ? 2.65 : 1.55;
+    velocity.clampLength(0, speed * dt).multiplyScalar(1 / Math.max(dt, 0.001));
+    const routeX = velocity.x, routeZ = velocity.z;
     for (const neighbor of enemies) {
       if (neighbor === unit || !neighbor.alive) continue;
+      // Give one unit right of way when several funnel into a narrow lane.
+      // Mutual sidestepping otherwise pins the entire queue against the walls.
+      if (!unit.seesPlayer && !neighbor.seesPlayer && unit.id < neighbor.id) continue;
       const dx = unit.pos.x - neighbor.pos.x, dz = unit.pos.z - neighbor.pos.z;
       const gap = Math.hypot(dx, dz);
-      if (gap > 0.01 && gap < 3) {
-        const force = (3 - gap) * 1.15 / gap;
+      if (gap > 0.01 && gap < 2.8) {
+        const force = (2.8 - gap) * 1.4 / gap;
         velocity.x += dx * force;
         velocity.z += dz * force;
       }
     }
     nextPoint.copy(unit.pos).addScaledVector(velocity, dt);
-    if (nav.isWalkable(nextPoint.x, nextPoint.z)) {
-      turn(unit, Math.atan2(velocity.x, velocity.z), dt);
-      velocity.y = -2;
-      const oldX = unit.pos.x, oldZ = unit.pos.z;
-      game.physics.moveCapsule(unit.pos, velocity, dt, 1.1, 4.55, true);
-      const moved = Math.hypot(unit.pos.x - oldX, unit.pos.z - oldZ);
-      unit.step += moved * 2.8;
-      unit.stallCheck -= dt;
-      if (unit.stallCheck <= 0) {
-        if (unit.stallOrigin.distanceToSquared(unit.pos) < 0.025) {
-          unit.path = []; unit.repath = 0;
-        }
-        unit.stallOrigin.copy(unit.pos);
-        unit.stallCheck = 0.8;
-      }
-      return moved > 0.08 * dt;
+    if (!game.physics.nav.isWalkable(nextPoint.x, nextPoint.z)) {
+      velocity.set(routeX, 0, routeZ);
+      nextPoint.copy(unit.pos).addScaledVector(velocity, dt);
+      if (!game.physics.nav.isWalkable(nextPoint.x, nextPoint.z)) { unit.repath = 0; return 0; }
     }
-    unit.repath = 0;
-    return false;
+    if (!unit.seesPlayer) turn(unit, Math.atan2(velocity.x, velocity.z), dt);
+    velocity.y = -2;
+    const oldX = unit.pos.x, oldZ = unit.pos.z;
+    game.physics.moveCapsule(unit.pos, velocity, dt, 1.1, 4.55, true);
+    const moved = Math.hypot(unit.pos.x - oldX, unit.pos.z - oldZ);
+    unit.step += moved * 2.8;
+    unit.stallCheck -= dt;
+    if (unit.stallCheck <= 0) {
+      if (unit.stallOrigin.distanceToSquared(unit.pos) < 0.035) {
+        unit.flank *= -1;
+        unit.repath = 0;
+      }
+      unit.stallOrigin.copy(unit.pos); unit.stallCheck = 0.55;
+    }
+    return moved / Math.max(dt, 0.001);
+  }
+
+  function attack(unit, dt) {
+    unit.cooldown -= dt;
+    if (unit.seesPlayer) {
+      turn(unit, Math.atan2(unit.lastContact.x - unit.pos.x, unit.lastContact.z - unit.pos.z), dt);
+    }
+    if (!unit.seesPlayer || unit.distance > 40) {
+      unit.burst = 0;
+      setMode(unit, unit.spotted ? 'chase' : 'patrol');
+      return;
+    }
+    unit.warning.getWorldPosition(muzzle);
+    const hitscanClear = () => game.physics.lineOfSight(muzzle, game.player.eye);
+    if (unit.mode === 'burst') {
+      unit.shotGap -= dt;
+      if (unit.shotGap > 0) return;
+      if (hitscanClear()) fire(unit);
+      unit.shotGap = 0.15;
+      if (--unit.burst <= 0) {
+        setMode(unit, 'chase');
+        unit.cooldown = 0.80 + game.rng() * 0.45;
+      }
+    } else if (unit.mode === 'charge') {
+      unit.windup -= dt;
+      unit.warning.scale.setScalar(1.4 + 0.55 * Math.cos(unit.windup * 28));
+      if (unit.windup <= 0) {
+        if (hitscanClear()) {
+          fire(unit);
+          setMode(unit, 'burst');
+          unit.burst = unit.burstCount++ % 3 === 2 ? 2 : 1;
+          unit.shotGap = 0.15;
+        } else { setMode(unit, 'chase'); unit.cooldown = 0.10; }
+      }
+    } else if (unit.cooldown <= 0 && hitscanClear()) {
+      unit.windup = rules.windup + (unit.id % 3) * 0.025;
+      unit.aimPoint.copy(game.player.eye);
+      unit.warning.scale.setScalar(1.7);
+      setMode(unit, 'charge');
+    } else setMode(unit, 'chase');
   }
 
   function moveUnit(unit, dt) {
@@ -533,57 +666,19 @@ function createMechCombat(game, menus, startPlaying, changeState) {
       return;
     }
     sense(unit, dt);
-    const player = game.player;
-    let walking = false;
-    unit.cooldown -= dt;
-    if (unit.mode === 'charge' || unit.mode === 'burst') {
-      if (!unit.seesPlayer || unit.distance > 39) {
-        setMode(unit, 'chase'); unit.cooldown = 1; unit.burst = 0;
-      } else {
-        turn(unit, Math.atan2(player.pos.x - unit.pos.x, player.pos.z - unit.pos.z), dt);
-        if (unit.mode === 'charge') {
-          unit.windup -= dt;
-          unit.warning.scale.setScalar(1.2 + 0.6 * Math.sin(unit.windup * 25));
-          if (unit.windup <= 0) { setMode(unit, 'burst'); unit.shotGap = 0; }
-        }
-        if (unit.mode === 'burst') {
-          unit.shotGap -= dt;
-          if (unit.shotGap <= 0) {
-            fire(unit); unit.burst--; unit.shotGap = 0.17;
-            if (unit.burst === 0) {
-              setMode(unit, 'chase');
-              unit.cooldown = 2.0 + game.rng() * 0.7;
-            }
-          }
-        }
-      }
-    } else if (unit.seesPlayer && unit.distance <= 30) {
-      turn(unit, Math.atan2(player.pos.x - unit.pos.x, player.pos.z - unit.pos.z), dt);
-      setMode(unit, 'chase');
-      if (unit.cooldown <= 0 && nextAttack <= 0 && unit.spotted) {
-        unit.warning.getWorldPosition(muzzle);
-        if (game.physics.lineOfSight(muzzle, player.eye)) {
-          setMode(unit, 'charge');
-          unit.windup = rules.windup;
-          unit.burst = 2;
-          unit.aimPoint.copy(player.pos);
-          unit.aimPoint.y += player.crouching ? 0.72 : 1.11;
-          nextAttack = elapsed < 12 ? 2.2 : 1.35;
-        }
-      }
-    } else {
-      setMode(unit, unit.spotted ? 'chase' : 'patrol');
-      walking = walk(unit, dt);
-    }
+    unit.stepRate = walk(unit, dt);
+    attack(unit, dt);
+    unit.strideWeight += (Math.min(1, unit.stepRate / 2.35) - unit.strideWeight) * (1 - Math.exp(-12 * dt));
     const stride = Math.sin(unit.step);
-    const motion = walking ? 0.28 : 0.03;
+    const motion = 0.38 * unit.strideWeight;
     unit.bones.legL.rotation.x = stride * motion;
     unit.bones.legR.rotation.x = -stride * motion;
-    unit.bones.armL.rotation.x = -stride * motion * 0.64;
+    unit.bones.armL.rotation.x = -stride * motion * 0.65;
     const aiming = unit.mode === 'charge' || unit.mode === 'burst';
     const armPitch = aiming ? Math.atan2(unit.pos.y + 2.55 - unit.aimPoint.y, unit.distance) : 0.02 + stride * motion * 0.45;
-    unit.bones.armR.rotation.x += (armPitch - unit.bones.armR.rotation.x) * (1 - Math.exp(-8 * dt));
-    unit.bones.body.position.y = bodyPivotY + Math.abs(stride) * motion * 0.18;
+    unit.bones.armR.rotation.x += (armPitch - unit.bones.armR.rotation.x) * (1 - Math.exp(-11 * dt));
+    unit.bones.body.position.y = bodyPivotY + Math.abs(stride) * motion * 0.20;
+    animateMechRig(unit.root, { stride: unit.step, amplitude: unit.strideWeight, fire: aiming ? 1 : 0 });
     unit.root.updateMatrixWorld(true);
   }
 
@@ -657,7 +752,6 @@ function createMechCombat(game, menus, startPlaying, changeState) {
     elapsed += dt;
     state.timeLeft = Math.max(0, rules.duration - elapsed);
     if (state.timeLeft <= 0) { finish('timeout'); return false; }
-    nextAttack -= dt;
     for (const unit of enemies) {
       moveUnit(unit, dt);
       if (state.phase !== 'playing') return false;
